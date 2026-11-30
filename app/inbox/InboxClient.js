@@ -315,9 +315,13 @@ export default function InboxPage() {
   };
 
   function invalidateCache() {
-    emailCache.delete(`${space}_${activeAccountId}`);
-    // SMTP Sent rows are local, so a send from any space can change them.
-    for (const key of emailCache.keys()) {
+    // Invalidate everything for this account so mutations never leave stale
+    // folders behind; the next visit revalidates (stale-while-revalidate).
+    for (const key of [...emailCache.keys()]) {
+      if (key.endsWith(`_${activeAccountId}`)) emailCache.delete(key);
+    }
+    // SMTP Sent is keyed by account too, but be safe and clear all SMTP Sent.
+    for (const key of [...emailCache.keys()]) {
       if (key.startsWith("SMTP Sent_")) emailCache.delete(key);
     }
   }
@@ -422,7 +426,7 @@ export default function InboxPage() {
     return q.trim();
   };
 
-  async function fetchInbox({ preserveActive = false } = {}) {
+  async function fetchInbox({ preserveActive = false, force = false, silent = false } = {}) {
     // Don't disrupt UI state while composing or during the undo-send countdown.
     if (composeOpenRef.current || pendingSendRef.current) return;
     clearRetryTimer();
@@ -431,7 +435,8 @@ export default function InboxPage() {
     const isBasicQuery = !searchQuery && !filterTo && !filterFrom && !filterSubject && !filterAttachment && !filterUnread;
     const cacheKey = `${space}_${activeAccountId}`;
 
-    if (isBasicQuery) {
+    let background = false;
+    if (!force && isBasicQuery) {
       const cached = cacheGet(cacheKey);
       if (cached) {
         setEmails(cached);
@@ -447,11 +452,18 @@ export default function InboxPage() {
           if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
           setListViewport((prev) => ({ ...prev, scrollTop: 0 }));
         }
-        return;
+        // Stale-while-revalidate: keep showing cached, then fetch fresh in the
+        // background (no spinner, no selection reset) so the list never stays
+        // stale without a hard refresh.
+        background = true;
+        force = true;
+        silent = true;
+        preserveActive = true;
+        // fall through to the network fetch below
       }
     }
 
-    setLoading(true);
+    if (!silent && !background) setLoading(true);
     setSelectedEmails([]);
     setTouchRevealedId(null);
     setNextPageToken(null);
@@ -782,6 +794,23 @@ export default function InboxPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [space, activeAccountId]);
 
+  // Revalidate when the tab regains focus/visibility so data never stays
+  // stale without a hard refresh.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (composeOpenRef.current || pendingSendRef.current) return;
+      fetchInboxRef.current?.({ preserveActive: true, force: true, silent: true });
+      window.dispatchEvent(new Event("refreshCounts"));
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, []);
+
   // Real unread-filter transitions refetch; the first render is skipped so this
   // effect never doubles the single mount/account fetch above.
   useEffect(() => {
@@ -965,10 +994,13 @@ export default function InboxPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }),
               });
-              if (!draftRes.ok) console.error("Draft cleanup failed:", draftRes.status);
+              const draftBody = await draftRes.text();
+              if (!draftRes.ok) console.error("Draft cleanup failed:", draftRes.status, draftBody, "draftId=", result.draftId);
             } catch (e) {
-              console.error("Draft cleanup failed:", e);
+              console.error("Draft cleanup failed:", e, "draftId=", result.draftId);
             }
+          } else {
+            console.warn("Send completed without a draftId; no draft to clean up");
           }
           showToast("Email sent");
           afterMailMutation({ refreshList: true, preserveActive: true });

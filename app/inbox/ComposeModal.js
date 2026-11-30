@@ -62,6 +62,7 @@ export default function ComposeModal({
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState(initialAttachments);
   const [draftId, setDraftId] = useState(initialDraftId);
+  const draftIdRef = useRef(initialDraftId);
   const [saveStatus, setSaveStatus] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
@@ -268,6 +269,7 @@ export default function ComposeModal({
         const data = await res.json();
         if (data.draftId) {
           setDraftId(data.draftId);
+          draftIdRef.current = data.draftId;
           setSaveStatus("Saved");
           setTimeout(() => setSaveStatus(""), 2500);
         }
@@ -292,19 +294,21 @@ export default function ComposeModal({
     if (e) e.preventDefault();
     const payload = { accountId: initialAccountId, to, cc, bcc, aliasId, subject, body: getBodyHTML(), attachments };
     if (scheduledDate) {
-      onClose({ type: "SCHEDULE", payload, draftId, executeAt: scheduledDate });
+      onClose({ type: "SCHEDULE", payload, draftId: draftIdRef.current, executeAt: scheduledDate });
     } else {
-      onClose({ type: "SEND_NOW", payload, draftId });
+      onClose({ type: "SEND_NOW", payload, draftId: draftIdRef.current });
     }
   };
 
   const handleDiscard = async () => {
-    if (draftId) {
+    const id = draftIdRef.current || draftId;
+    if (id) {
       await fetch("/api/gmail/draft", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftId, accountId: initialAccountId })
+        body: JSON.stringify({ draftId: id, accountId: initialAccountId })
       });
+      draftIdRef.current = null;
     }
     onClose(false);
   };
