@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
@@ -153,6 +154,7 @@ export default function SettingsButtons() {
   // Same deterministic theme contract as the inbox sidebar: dark on the server,
   // stored preference applied after hydration.
   const [isDarkMode, setIsDarkMode] = useState(true);
+  const [activeTab, setActiveTab] = useState("categories");
   useEffect(() => {
     const stored = localStorage.getItem("theme");
     if (stored === "light" || stored === "dark") {
@@ -566,24 +568,68 @@ export default function SettingsButtons() {
   const enabledCount = rules.filter(r => r.enabled).length;
   const customRules = rules.filter(r => !PRESETS.some(p => p.labelName === r.labelName));
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '32px', maxWidth: '860px' }}>
+  const TABS = [
+    { id: "categories", label: "Smart Categories", icon: Target },
+    { id: "rules", label: "Custom Rules", icon: Plus },
+    { id: "labels", label: "Labels & tags", icon: Tag },
+    { id: "audit", label: "Run Audit", icon: Play },
+    { id: "signature", label: "Signature", icon: Mail },
+    { id: "identities", label: "From identities & SMTP", icon: Mail },
+    { id: "preferences", label: "Preferences", icon: Sun },
+  ];
 
-      {/* Theme toggle — same localStorage contract as the inbox sidebar. */}
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <button
-          type="button"
-          onClick={() => setIsDarkMode(v => !v)}
-          aria-label={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
-          aria-pressed={!isDarkMode}
-          title={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
-          style={{ width: '32px', height: '32px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', cursor: 'pointer', padding: 0 }}
-        >
-          {isDarkMode ? <Sun size={16} /> : <Moon size={16} />}
-        </button>
-      </div>
+  // activeTab state (declared here so it's available in render; initialized once)
+  // (moved below hooks is not possible; use lazy init via useState at top — see note)
+
+  return (
+    <div style={{ display: 'flex', gap: '24px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+      {/* Side menu */}
+      <nav aria-label="Settings sections" className="glass-panel" style={{ flex: '0 0 220px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '4px', position: 'sticky', top: '16px' }}>
+        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '8px', padding: '4px 8px' }}>Settings</h2>
+        {TABS.map(t => {
+          const Icon = t.icon;
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              aria-current={active ? "page" : undefined}
+              style={{
+                display: 'flex', alignItems: 'center', gap: '10px',
+                padding: '10px 12px', borderRadius: '8px', border: 'none', cursor: 'pointer', textAlign: 'left', width: '100%',
+                background: active ? 'var(--accent-soft)' : 'transparent',
+                color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                fontWeight: active ? 600 : 400, fontSize: '0.9rem',
+              }}
+            >
+              <Icon size={16} /> {t.label}
+            </button>
+          );
+        })}
+        <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--glass-border)' }}>
+          <button
+            type="button"
+            onClick={() => setIsDarkMode(v => !v)}
+            aria-label={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
+            title={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
+            style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '8px', border: 'none', cursor: 'pointer', width: '100%', background: 'transparent', color: 'var(--text-secondary)', fontSize: '0.9rem' }}
+          >
+            {isDarkMode ? <Sun size={16} /> : <Moon size={16} />} {isDarkMode ? "Light mode" : "Dark mode"}
+          </button>
+          <Link href="/inbox" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '8px', color: 'var(--text-secondary)', textDecoration: 'none', fontSize: '0.9rem' }}>
+            <ChevronLeft size={16} /> Back to Inbox
+          </Link>
+        </div>
+      </nav>
+
+      {/* Content area */}
+      <div style={{ flex: '1 1 480px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '24px' }}>
+
+      {/* Theme toggle removed from here (moved to sidebar) */}
 
       {/* ── Section 1: Preset Categories ── */}
+      {activeTab === "categories" && (
       <section id="organize-categories" className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Smart Categories</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '24px', fontSize: '0.95rem' }}>
@@ -619,8 +665,10 @@ export default function SettingsButtons() {
           })}
         </div>
       </section>
+      )}
 
       {/* ── Section 2: Custom Rules ── */}
+      {activeTab === "rules" && (
       <section className="glass-panel" style={{ padding: '32px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
           <div>
@@ -739,8 +787,10 @@ export default function SettingsButtons() {
           </div>
         )}
       </section>
+      )}
 
       {/* ── Section 3: Labels & tags ── */}
+      {activeTab === "labels" && (
       <section id="labels-and-tags" className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           <Tag size={20} /> Labels &amp; tags
@@ -830,8 +880,10 @@ export default function SettingsButtons() {
           To assign a label to mail, use the <a href="#organize-categories" style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>Smart Categories / Custom Rules above <ArrowRight size={12} /></a>, then run the audit. Labels can be created here; renaming and deleting them is done in Gmail.
         </p>
       </section>
+      )}
 
       {/* ── Section 4: Run Audit ── */}
+      {activeTab === "audit" && (
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Run Retroactive Audit</h3>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginBottom: '24px' }}>
@@ -875,8 +927,10 @@ export default function SettingsButtons() {
         </button>
         {enabledCount === 0 && <p style={{ marginTop: '10px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Enable at least one category or custom rule first.</p>}
       </section>
+      )}
 
       {/* ── Section 5: Signature ── */}
+      {activeTab === "signature" && (
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Email Signature</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>Appended to every email sent from Linear Mail.</p>
@@ -901,8 +955,10 @@ export default function SettingsButtons() {
           </button>
         </form>
       </section>
+      )}
 
       {/* ── Section 6: Send-As Alias ── */}
+      {activeTab === "identities" && (
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>From identities & SMTP</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>
@@ -980,30 +1036,6 @@ export default function SettingsButtons() {
             </button>
           </form>
         </details>
-        <p style={{ marginTop: '16px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-          Why BCC is on by default: Gmail keeps no Sent copy for third-party SMTP identities, so Linear Mail records one locally (see SMTP Sent) and BCCs you so a real copy also lands in your mailbox.
-        </p>
-        <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <input
-            id="smtp-bcc-self"
-            type="checkbox"
-            checked={bccSelf}
-            onChange={async (e) => {
-              const next = e.target.checked;
-              setBccSelf(next);
-              try {
-                await fetch("/api/user/preferences", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ smtpBccSelf: next }),
-                });
-              } catch {}
-            }}
-          />
-          <label htmlFor="smtp-bcc-self" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-            BCC myself on SMTP sends (so a copy lands in my mailbox). Turn off only if you do not want a copy.
-          </label>
-        </div>
         {aliasError && (
           <p role="status" style={{ marginTop: '16px', color: 'var(--warning)', fontSize: '0.9rem' }}>
             {aliasError}. Reconnect the account with alias access, or add the address manually above.
@@ -1023,7 +1055,41 @@ export default function SettingsButtons() {
           </div>
         )}
       </section>
+      )}
 
+      {/* ── Preferences ── */}
+      {activeTab === "preferences" && (
+      <section className="glass-panel" style={{ padding: '32px' }}>
+        <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Preferences</h3>
+        <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>Account-wide preferences for Linear Mail.</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+          <input
+            id="smtp-bcc-self"
+            type="checkbox"
+            checked={bccSelf}
+            onChange={async (e) => {
+              const next = e.target.checked;
+              setBccSelf(next);
+              try {
+                await fetch("/api/user/preferences", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ smtpBccSelf: next }),
+                });
+              } catch {}
+            }}
+          />
+          <label htmlFor="smtp-bcc-self" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+            BCC myself on SMTP sends (so a copy lands in my mailbox).
+          </label>
+        </div>
+        <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+          Why BCC is on by default: Gmail keeps no Sent copy for third-party SMTP identities, so Linear Mail records one locally (see SMTP Sent) and BCCs you so a real copy also lands in your mailbox.
+        </p>
+      </section>
+      )}
+
+      </div>
     </div>
   );
 }
