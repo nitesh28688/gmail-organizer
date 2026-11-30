@@ -14,14 +14,55 @@ TCS, sohini, manish). Two halves:
   `node auth.js`, `node setup.js`, `node audit.js --dry-run`. Its README
   documents the full flow.
 
-## Secrets
+## Secrets and configuration
 
-Never committed, all git-ignored: `.env`/`.env.local` (root, app), and in
-`cli/`: `credentials.json` + `token*.json` (per-account OAuth tokens).
+Never committed, all git-ignored: `.env`/`.env.local` (root, app), `*.db`, and
+in `cli/`: `credentials.json` + `token*.json` (per-account OAuth tokens).
+`prisma/dev.db` contained token-shaped data in history and has been untracked;
+purging it from git history is a separate owner-approved action.
+
+Required in production: `DATABASE_URL` (`postgresql://…`), `POSTGRES_URL`,
+`NEXTAUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, a canonical
+`APP_URL` or `NEXTAUTH_URL`, `CRON_SECRET` (Vercel cron bearer), and
+`PUBSUB_WEBHOOK_SECRET` (Pub/Sub push header) if webhooks are enabled.
+Optional hardening: `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` (sign-in
+allowlist), `OWNER_EMAILS` (SMTP credential writes), `GMAIL_SENDAS_SCOPES=false`
+to drop send-as OAuth scopes, and `SMTP_CREDENTIAL_KEY` (base64 32-byte AES key)
+to enable third-party SMTP aliases. Secrets are referenced by location only —
+never printed or committed.
+
+## From identities and SMTP
+
+The composer's From list comes from the `Alias` table, not Gmail Send-as.
+`GET /api/gmail/alias` seeds that table from Gmail's send-as API once per
+account, then it becomes the source of truth. `GMAIL_HOSTED` aliases send via
+the Gmail API; `SMTP` aliases send via an encrypted `SmtpCredential` created
+through owner-only `POST /api/settings/smtp`. No client-supplied From is
+trusted. Scheduled sends resolve the identity at execution time.
 
 ## Dev
 
 ```bash
 npm install        # runs prisma generate
-npm run dev        # build script also runs prisma db push
+npm run dev        # next dev
+npm run build      # prisma generate && prisma db push && next build
+npm test           # node --test tests/*.test.mjs (MIME + SMTP crypto)
 ```
+
+The local `.env.local` DATABASE_URL is not accepted by Prisma on this machine;
+for local build checks prefer `npx next build` and report the exact output.
+
+## Review
+
+`REVIEW.md` is the point-in-time full review (2026-11-30): measured build/runtime baseline, severity-ranked findings across security, mail path, UI, and the SMTP migration, plus the phased revamp plan. Mail policy stays authoritative in the migration plan linked from `AGENTS.md`.
+
+See [DESIGN.md](DESIGN.md) for the Linear Mail design system: tokens, primitives, dark-mode contract, accessibility and responsive rules, and icon generation.
+
+## Agents
+
+Project agents live in `.opencode/agents/` and are declared in `AGENTS.md`.
+Use the `subagent` tool with: `mail-architect` (Gmail/SMTP send path),
+`security-auditor` (auth and API routes), `ui-designer` (layout and design
+system), `nextjs-16-guide` (local Next 16 docs and build rules). `revamp-builder`
+implements approved changes with lint/build and same-session doc gates. The four
+review agents are read-only.

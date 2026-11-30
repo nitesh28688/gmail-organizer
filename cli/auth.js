@@ -64,7 +64,7 @@ if (process.argv[1].endsWith('auth.js')) {
       try {
         const { tokens } = await auth.getToken(code);
         auth.setCredentials(tokens);
-        fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens, null, 2));
+        fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens, null, 2), { mode: 0o600 });
         res.end('<h2>Auth complete! You can close this tab.</h2>');
         console.log('token.json saved. You can now run setup.js and audit.js.');
         server.close();

@@ -18,7 +18,7 @@ export async function GET(request) {
       headers: { "Cache-Control": "no-store, no-cache, must-revalidate" }
     });
   } catch (error) {
-    console.error("Fetch Emails Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Fetch Emails Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

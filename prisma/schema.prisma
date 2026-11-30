@@ -30,6 +30,10 @@ model Account {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  @@index([userId])
+
+  aliases         Alias[]
+  smtpCredentials SmtpCredential[]
 }
 
 model Session {
@@ -52,6 +56,7 @@ model User {
   labels        Label[]
   filters       Filter[]
   aliases       Alias[]
+  smtpCredentials SmtpCredential[]
   emailTrackings EmailTracking[]
   scheduledTasks ScheduledTask[]
   auditRules     AuditRule[]
@@ -88,13 +93,56 @@ model Filter {
   user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
+/// Source of truth for the composer's From identity. Gmail's sendAs API is
+/// retired in January 2027; GMAIL_HOSTED rows still send through the Gmail API,
+/// SMTP rows send through an encrypted SmtpCredential.
 model Alias {
-  id             String @id @default(cuid())
-  sendAsEmail    String
-  displayName    String
-  replyToAddress String
-  userId         String
-  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                 String    @id @default(cuid())
+  sendAsEmail        String
+  displayName        String?
+  replyToAddress     String?
+  type               String    @default("GMAIL_HOSTED") // GMAIL_HOSTED | SMTP
+  verificationStatus String?
+  active             Boolean   @default(true)
+  verifiedAt         DateTime?
+  accountId          String?
+  smtpCredentialId   String?
+  userId             String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account        Account?        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  smtpCredential SmtpCredential? @relation(fields: [smtpCredentialId], references: [id], onDelete: SetNull)
+
+  @@unique([accountId, sendAsEmail])
+  @@index([userId])
+}
+
+/// Encrypted third-party SMTP credentials. `secretCiphertext` is AES-256-GCM
+/// (iv:tag:data, all base64); the key lives in the environment (SMTP_CREDENTIAL_KEY).
+/// No plaintext secret is ever stored, logged, or returned by an API.
+model SmtpCredential {
+  id               String    @id @default(cuid())
+  userId           String
+  accountId        String?
+  label            String
+  host             String
+  port             Int       @default(465)
+  secure           Boolean   @default(true)
+  authUser         String
+  secretCiphertext String
+  keyRef           String?
+  lastUsedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  revokedAt        DateTime?
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  aliases Alias[]
+
+  @@index([userId])
 }
 
 model EmailTracking {
@@ -127,8 +175,12 @@ model ScheduledTask {
   type        String   // "SEND_LATER" or "SNOOZE"
   executeAt   DateTime
   payload     String   // JSON stringified payload
-  status      String   @default("PENDING") // PENDING, DONE, FAILED
+  status      String   @default("PENDING") // PENDING, IN_PROGRESS, DONE, FAILED
+  attempts    Int      @default(0)
+  lastError   String?
   createdAt   DateTime @default(now())
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, executeAt])
 }

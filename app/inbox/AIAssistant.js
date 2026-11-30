@@ -4,11 +4,14 @@ import { useState } from "react";
 
 export default function AIAssistant({ emailContent, onAction }) {
   const [summary, setSummary] = useState(null);
+  const [summaryError, setSummaryError] = useState(null);
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [replies, setReplies] = useState(null);
+  const [repliesError, setRepliesError] = useState(null);
   const [isReplying, setIsReplying] = useState(false);
 
   const handleSummarize = async () => {
+    setSummaryError(null);
     setIsSummarizing(true);
     try {
       const res = await fetch("/api/ai/summarize", {
@@ -17,14 +20,20 @@ export default function AIAssistant({ emailContent, onAction }) {
         body: JSON.stringify({ emailContent })
       });
       const data = await res.json();
-      setSummary(data.summary || data.error);
+      if (!res.ok || data.error) {
+        setSummaryError("Could not generate a summary. Please try again.");
+      } else {
+        setSummary(data.summary || "");
+      }
     } catch (e) {
-      setSummary("Failed to generate summary.");
+      setSummaryError("Could not generate a summary. Please try again.");
+    } finally {
+      setIsSummarizing(false);
     }
-    setIsSummarizing(false);
   };
 
   const handleSmartReply = async () => {
+    setRepliesError(null);
     setIsReplying(true);
     try {
       const res = await fetch("/api/ai/reply", {
@@ -33,69 +42,103 @@ export default function AIAssistant({ emailContent, onAction }) {
         body: JSON.stringify({ emailContent })
       });
       const data = await res.json();
-      setReplies(data.replies || [data.error]);
+      if (!res.ok || data.error) {
+        setRepliesError("Could not generate replies. Please try again.");
+      } else {
+        setReplies(data.replies || []);
+      }
     } catch (e) {
-      setReplies(["Failed to generate replies."]);
+      setRepliesError("Could not generate replies. Please try again.");
+    } finally {
+      setIsReplying(false);
     }
-    setIsReplying(false);
   };
+
+  const clearSummary = () => { setSummary(null); setSummaryError(null); };
+  const clearReplies = () => { setReplies(null); setRepliesError(null); };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
       {/* AI Controls */}
-      <div style={{ display: 'flex', gap: '12px' }}>
-        <button 
-          onClick={handleSummarize} 
-          disabled={isSummarizing || summary}
+      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          onClick={handleSummarize}
+          disabled={isSummarizing}
+          aria-busy={isSummarizing}
           style={{
             background: 'var(--glass-bg)',
             border: '1px solid var(--glass-border)',
             padding: '8px 16px',
-            borderRadius: '8px',
+            borderRadius: 'var(--radius-md)',
             color: 'var(--text-primary)',
-            cursor: (isSummarizing || summary) ? 'default' : 'pointer',
+            cursor: isSummarizing ? 'default' : 'pointer',
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            transition: 'all 0.2s',
+            transition: `all var(--motion-base) var(--ease-standard)`,
             opacity: isSummarizing ? 0.7 : 1
           }}
-          onMouseOver={(e) => { if(!isSummarizing && !summary) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = '#fff'; } }}
-          onMouseOut={(e) => { if(!isSummarizing && !summary) { e.currentTarget.style.background = 'var(--glass-bg)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
+          onMouseOver={(e) => { if (!isSummarizing) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = 'var(--on-accent)'; } }}
+          onMouseOut={(e) => { if (!isSummarizing) { e.currentTarget.style.background = 'var(--glass-bg)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
         >
-          ✨ {isSummarizing ? 'Summarizing...' : summary ? 'Summarized' : 'Summarize'}
+          ✨ {isSummarizing ? 'Summarizing…' : summary ? 'Regenerate summary' : 'Summarize'}
         </button>
+        {summary && (
+          <button type="button" onClick={clearSummary} style={{ background: 'transparent', border: '1px solid var(--glass-border)', padding: '8px 12px', borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            Clear summary
+          </button>
+        )}
 
-        <button 
-          onClick={handleSmartReply} 
-          disabled={isReplying || replies}
+        <button
+          type="button"
+          onClick={handleSmartReply}
+          disabled={isReplying}
+          aria-busy={isReplying}
           style={{
             background: 'var(--glass-bg)',
             border: '1px solid var(--glass-border)',
             padding: '8px 16px',
-            borderRadius: '8px',
+            borderRadius: 'var(--radius-md)',
             color: 'var(--text-primary)',
-            cursor: (isReplying || replies) ? 'default' : 'pointer',
+            cursor: isReplying ? 'default' : 'pointer',
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            transition: 'all 0.2s',
+            transition: `all var(--motion-base) var(--ease-standard)`,
             opacity: isReplying ? 0.7 : 1
           }}
-          onMouseOver={(e) => { if(!isReplying && !replies) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = '#fff'; } }}
-          onMouseOut={(e) => { if(!isReplying && !replies) { e.currentTarget.style.background = 'var(--glass-bg)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
+          onMouseOver={(e) => { if (!isReplying) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = 'var(--on-accent)'; } }}
+          onMouseOut={(e) => { if (!isReplying) { e.currentTarget.style.background = 'var(--glass-bg)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
         >
-          💬 {isReplying ? 'Generating...' : replies ? 'Replies Generated' : 'Smart Reply'}
+          💬 {isReplying ? 'Generating…' : replies ? 'Regenerate replies' : 'Smart Reply'}
         </button>
+        {replies && (
+          <button type="button" onClick={clearReplies} style={{ background: 'transparent', border: '1px solid var(--glass-border)', padding: '8px 12px', borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            Clear replies
+          </button>
+        )}
       </div>
+
+      {/* Errors are announced as alerts, never shown as AI output */}
+      {summaryError && (
+        <div role="alert" style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)', padding: '12px 16px', borderRadius: 'var(--radius-md)', color: 'var(--danger)', fontSize: '0.9rem' }}>
+          {summaryError}
+        </div>
+      )}
+      {repliesError && (
+        <div role="alert" style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)', padding: '12px 16px', borderRadius: 'var(--radius-md)', color: 'var(--danger)', fontSize: '0.9rem' }}>
+          {repliesError}
+        </div>
+      )}
 
       {/* AI Output */}
       {summary && (
-        <div style={{ 
-          background: 'rgba(255,255,255,0.05)', 
-          border: '1px solid rgba(255,255,255,0.1)', 
-          padding: '16px', 
-          borderRadius: '12px',
+        <div role="status" aria-live="polite" style={{
+          background: 'var(--glass-bg)',
+          border: '1px solid var(--glass-border)',
+          padding: '16px',
+          borderRadius: 'var(--radius-lg)',
           color: 'var(--text-primary)',
           fontSize: '0.95rem'
         }}>
@@ -107,21 +150,22 @@ export default function AIAssistant({ emailContent, onAction }) {
       )}
 
       {replies && (
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+        <div role="status" aria-live="polite" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
           {replies.map((reply, i) => (
             <button
+              type="button"
               key={i}
               onClick={() => onAction('reply', reply)}
               style={{
                 background: 'var(--accent)',
                 border: 'none',
                 padding: '8px 16px',
-                borderRadius: '20px',
-                color: '#ffffff',
+                borderRadius: 'var(--radius-full)',
+                color: 'var(--on-accent)',
                 cursor: 'pointer',
                 fontSize: '0.9rem',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
-                transition: 'transform 0.2s'
+                boxShadow: 'var(--shadow-sm)',
+                transition: 'transform var(--motion-fast) var(--ease-standard)'
               }}
               onMouseOver={(e) => e.currentTarget.style.transform = 'translateY(-2px)'}
               onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}

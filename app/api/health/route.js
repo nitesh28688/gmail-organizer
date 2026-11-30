@@ -15,7 +15,7 @@ export async function GET() {
     return NextResponse.json({
       status: "error",
       db: "unreachable",
-      error: error.message,
+      error: "Request failed",
       ts: new Date().toISOString(),
     }, { status: 503 });
   }

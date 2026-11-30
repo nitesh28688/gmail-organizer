@@ -18,8 +18,8 @@ export async function GET(req) {
     const userLabels = res.data.labels.filter(l => l.type === "user");
     return NextResponse.json({ labels: userLabels });
   } catch (error) {
-    console.error("Fetch Labels Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Fetch Labels Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }
 
@@ -43,7 +43,7 @@ export async function POST(req) {
 
     return NextResponse.json({ label: res.data });
   } catch (error) {
-    console.error("Create Label Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Create Label Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

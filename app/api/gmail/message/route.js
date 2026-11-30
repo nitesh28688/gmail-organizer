@@ -18,7 +18,7 @@ export async function GET(request) {
     const email = await getEmailBody(session.user.id, accountId, id);
     return NextResponse.json({ email });
   } catch (error) {
-    console.error("Fetch Email Body Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Fetch Email Body Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

@@ -1,48 +1,7 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "../../../api/auth/[...nextauth]/route";
-import { getGmailClient } from "../../../../lib/gmail";
+import { getGmailClient, buildMime, resolveIdentity } from "../../../../lib/gmail";
 import { NextResponse } from "next/server";
-
-const encodeEmail = ({ to, cc, bcc, from, subject, body, attachments = [] }) => {
-  const boundary = `----=_Part_${Math.random().toString(36).substring(2)}`;
-  let str = "";
-  if (attachments.length > 0) {
-    str += `Content-Type: multipart/mixed; boundary="${boundary}"\n`;
-    str += `MIME-Version: 1.0\n`;
-    str += `to: ${to}\n`;
-    if (cc) str += `cc: ${cc}\n`;
-    if (bcc) str += `bcc: ${bcc}\n`;
-    str += `from: ${from}\n`;
-    str += `subject: ${subject}\n\n`;
-    
-    str += `--${boundary}\n`;
-    str += `Content-Type: text/html; charset="UTF-8"\n`;
-    str += `Content-Transfer-Encoding: 7bit\n\n`;
-    str += `${body}\n\n`;
-    
-    for (const att of attachments) {
-      str += `--${boundary}\n`;
-      str += `Content-Type: ${att.mimeType}; name="${att.filename}"\n`;
-      str += `Content-Disposition: attachment; filename="${att.filename}"\n`;
-      str += `Content-Transfer-Encoding: base64\n\n`;
-      const b64 = att.data.replace(/(.{76})/g, "$1\n");
-      str += `${b64}\n\n`;
-    }
-    str += `--${boundary}--\n`;
-  } else {
-    str += `Content-Type: text/html; charset="UTF-8"\n`;
-    str += `MIME-Version: 1.0\n`;
-    str += `Content-Transfer-Encoding: 7bit\n`;
-    str += `to: ${to}\n`;
-    if (cc) str += `cc: ${cc}\n`;
-    if (bcc) str += `bcc: ${bcc}\n`;
-    str += `from: ${from}\n`;
-    str += `subject: ${subject}\n\n`;
-    str += body;
-  }
-
-  return Buffer.from(str).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-};
 
 export async function POST(request) {
   const session = await getServerSession(authOptions);
@@ -50,28 +9,37 @@ export async function POST(request) {
 
   try {
     const payload = await request.json();
-    const { draftId, to, cc, bcc, from, subject, body, attachments, accountId } = payload;
-    
+    if (Object.prototype.hasOwnProperty.call(payload, "from")) {
+      return NextResponse.json({ error: "From is resolved from your verified alias" }, { status: 400 });
+    }
+    const { draftId, to, cc, bcc, subject, body, attachments, accountId, aliasId } = payload;
+    if (!accountId) return NextResponse.json({ error: "accountId is required" }, { status: 400 });
+
+    const identity = await resolveIdentity(session.user.id, accountId, aliasId);
+    const mime = buildMime({
+      fromAddress: identity.address,
+      fromName: identity.displayName,
+      replyTo: identity.replyToAddress,
+      to, cc, bcc, subject, body, attachments,
+    });
     const gmail = await getGmailClient(session.user.id, accountId);
-    const raw = encodeEmail({ to, cc, bcc, from, subject, body, attachments });
 
     if (draftId) {
       const res = await gmail.users.drafts.update({
         userId: "me",
         id: draftId,
-        requestBody: { message: { raw } },
-      });
-      return NextResponse.json({ draftId: res.data.id });
-    } else {
-      const res = await gmail.users.drafts.create({
-        userId: "me",
-        requestBody: { message: { raw } },
+        requestBody: { message: { raw: mime.raw } },
       });
       return NextResponse.json({ draftId: res.data.id });
     }
+    const res = await gmail.users.drafts.create({
+      userId: "me",
+      requestBody: { message: { raw: mime.raw } },
+    });
+    return NextResponse.json({ draftId: res.data.id });
   } catch (error) {
-    console.error("Draft Save Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Draft Save Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Failed to save draft" }, { status: 500 });
   }
 }
 
@@ -81,14 +49,14 @@ export async function DELETE(request) {
 
   try {
     const { draftId, accountId } = await request.json();
-    if (!draftId) return NextResponse.json({ error: "Missing draftId" }, { status: 400 });
-
+    if (!draftId || !accountId) {
+      return NextResponse.json({ error: "draftId and accountId are required" }, { status: 400 });
+    }
     const gmail = await getGmailClient(session.user.id, accountId);
     await gmail.users.drafts.delete({ userId: "me", id: draftId });
-
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Draft Delete Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Draft Delete Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Failed to delete draft" }, { status: 500 });
   }
 }

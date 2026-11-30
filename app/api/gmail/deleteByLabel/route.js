@@ -40,7 +40,7 @@ export async function POST(request) {
 
     return NextResponse.json({ success: true, deleted });
   } catch (error) {
-    console.error("Delete by label error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Delete by label error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, useEffect, useCallback } from "react";
 import { signOut, signIn } from "next-auth/react";
@@ -126,13 +125,15 @@ export default function SidebarClient({ userEmail }) {
     if (isGroupHeader) {
       return (
         <div key={space.name}>
-          <div
+          <button
+            type="button"
             onClick={() => setExpanded(prev => ({ ...prev, [space.name]: !prev[space.name] }))}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px', cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', userSelect: 'none' }}
+            aria-expanded={!!isExpanded}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px', width: '100%', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', userSelect: 'none' }}
           >
-            <span style={{ fontSize: '0.7rem' }}>{isExpanded ? '▼' : '▶'}</span>
+            <span aria-hidden="true" style={{ fontSize: '0.7rem' }}>{isExpanded ? '▼' : '▶'}</span>
             {space.name}
-          </div>
+          </button>
           {isExpanded && space.subSpaces && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
               {space.subSpaces.map(sub => renderSpace(sub, true))}
@@ -154,7 +155,7 @@ export default function SidebarClient({ userEmail }) {
             borderRadius: '8px',
             textDecoration: 'none',
             color: isActive ? 'var(--text-primary)' : (isSub ? 'var(--text-secondary)' : 'var(--text-primary)'),
-            background: isActive ? 'var(--glass-border)' : 'transparent',
+            background: isActive ? 'var(--surface-selected)' : 'transparent',
             fontWeight: isActive ? '600' : '500',
             transition: 'background 0.2s',
             fontSize: isSub ? '0.85rem' : '1rem'
@@ -163,11 +164,18 @@ export default function SidebarClient({ userEmail }) {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {hasSub && (
-              <span 
+              <span
+                role="button"
+                tabIndex={0}
+                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${space.name}`}
+                aria-expanded={!!isExpanded}
                 onClick={(e) => toggle(e, space.name)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') toggle(e, space.name);
+                }}
                 style={{ cursor: 'pointer', display: 'inline-block', width: '16px', fontSize: '0.8rem', opacity: 0.7 }}
               >
-                {isExpanded ? '▼' : '▶'}
+                <span aria-hidden="true">{isExpanded ? '▼' : '▶'}</span>
               </span>
             )}
             {!isSub && space.name === "Linear Ventures" && (
@@ -181,9 +189,9 @@ export default function SidebarClient({ userEmail }) {
           {isLoadingCounts ? (
             <div className="spinner" style={{ width: '12px', height: '12px', opacity: 0.5 }}></div>
           ) : unread !== 0 ? (
-            <span style={{
+            <span role="img" aria-label={`${unread} unread in ${space.name}`} style={{
               background: isActive ? 'var(--text-primary)' : 'var(--accent)',
-              color: 'var(--bg-color)',
+              color: isActive ? 'var(--bg-color)' : 'var(--on-accent)',
               fontSize: '0.75rem',
               fontWeight: '700',
               padding: '2px 8px',
@@ -204,11 +212,13 @@ export default function SidebarClient({ userEmail }) {
 
   return (
     <>
-      <div 
-        className={`mobile-overlay ${mobileOpen ? 'open' : ''} mobile-only`} 
-        onClick={() => setMobileOpen(false)} 
+      <div
+        className={`mobile-overlay ${mobileOpen ? 'open' : ''} mobile-only`}
+        role="presentation"
+        aria-hidden="true"
+        onClick={() => setMobileOpen(false)}
       />
-      <aside className={`glass-panel mobile-drawer ${mobileOpen ? 'open' : ''}`} style={{ 
+      <aside aria-label="Mail navigation" className={`glass-panel mobile-drawer ${mobileOpen ? 'open' : ''}`} style={{ 
         height: '100%', 
         borderLeft: 'none', 
         borderTop: 'none', 
@@ -223,18 +233,23 @@ export default function SidebarClient({ userEmail }) {
           <div>
             <h2 style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '8px' }}>Linear Mail</h2>
           </div>
-          <button 
+          <button
+            type="button"
             onClick={() => setIsDarkMode(!isDarkMode)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '1.2rem', padding: '4px' }}
-            title="Toggle Theme"
+            aria-label={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
+            aria-pressed={!isDarkMode}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '1.2rem', padding: 'var(--space-1)' }}
+            title={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
           >
-            {isDarkMode ? '☀️' : '🌙'}
+            <span aria-hidden="true">{isDarkMode ? '☀️' : '🌙'}</span>
           </button>
         </div>
 
         {accounts.length > 0 && (
           <div style={{ padding: '0 12px', position: 'relative' }}>
+            <label htmlFor="account-select" className="sr-only">Account</label>
             <select
+              id="account-select"
               value={activeAccountId}
               onChange={handleAccountChange}
               style={{
@@ -252,10 +267,10 @@ export default function SidebarClient({ userEmail }) {
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
-                transition: 'all 0.2s ease',
+                boxShadow: 'var(--shadow-sm)',
+                transition: `all var(--motion-base) var(--ease-standard)`,
               }}
-              onMouseOver={(e) => { e.target.style.borderColor = 'var(--text-primary)'; e.target.style.background = 'rgba(255, 255, 255, 0.08)' }}
+              onMouseOver={(e) => { e.target.style.borderColor = 'var(--accent)'; e.target.style.background = 'var(--surface-hover)' }}
               onMouseOut={(e) => { e.target.style.borderColor = 'var(--glass-border)'; e.target.style.background = 'var(--glass-bg)' }}
             >
               {accounts.map(acc => (
@@ -329,7 +344,7 @@ export default function SidebarClient({ userEmail }) {
             borderRadius: '8px',
             background: 'var(--glass-bg)',
             border: '1px solid var(--glass-border)',
-            color: '#ef4444',
+            color: 'var(--danger)',
             cursor: 'pointer',
             fontSize: '0.9rem',
             transition: 'background 0.2s',
@@ -351,18 +366,6 @@ export default function SidebarClient({ userEmail }) {
         </Link>
       </div>
 
-      <style>{`
-        .space-link:hover {
-          background-color: var(--glass-border) !important;
-        }
-        .spinner {
-          border: 2px solid rgba(255,255,255,0.1);
-          border-left-color: var(--text-primary);
-          border-radius: 50%;
-          animation: spin 1s linear infinite;
-        }
-        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-      `}</style>
       </aside>
     </>
   );

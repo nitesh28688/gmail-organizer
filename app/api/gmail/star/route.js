@@ -23,7 +23,7 @@ export async function POST(req) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Failed to update star status:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Failed to update star status:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

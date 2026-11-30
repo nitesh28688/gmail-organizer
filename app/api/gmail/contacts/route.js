@@ -63,7 +63,7 @@ export async function GET(request) {
       headers: { "Cache-Control": "no-store, no-cache, must-revalidate" }
     });
   } catch (error) {
-    console.error("Contacts error:", error);
+    console.error("Contacts error:", error?.message || "unknown error");
     return NextResponse.json({ contacts: [] });
   }
 }

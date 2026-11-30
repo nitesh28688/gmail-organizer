@@ -84,7 +84,7 @@ export async function POST(request) {
 
     return NextResponse.json({ replies });
   } catch (error) {
-    console.error("AI Reply error:", error);
-    return NextResponse.json({ error: error.message || "Failed to generate replies" }, { status: 500 });
+    console.error("AI Reply error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

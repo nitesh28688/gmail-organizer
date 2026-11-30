@@ -33,6 +33,12 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# local databases — prisma/dev.db contained token-shaped data in history
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
 # vercel
 .vercel
 
@@ -41,9 +47,6 @@ yarn-error.log*
 next-env.d.ts
 
 /app/generated/prisma
-
-.vercel
-.env*
 
 # gmail CLI toolkit (moved in 2026-11-13) - OAuth secrets never get committed
 cli/node_modules/

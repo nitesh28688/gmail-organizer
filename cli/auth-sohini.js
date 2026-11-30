@@ -66,7 +66,7 @@ if (process.argv[1].endsWith('auth-sohini.js')) {
       try {
         const { tokens } = await auth.getToken(code);
         auth.setCredentials(tokens);
-        fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens, null, 2));
+        fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens, null, 2), { mode: 0o600 });
         res.end('<h2>Auth complete for sohinirohra1@gmail.com! You can close this tab.</h2>');
         console.log('token-sohini.json saved.');
         server.close();

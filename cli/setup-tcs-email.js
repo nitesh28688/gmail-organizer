@@ -179,34 +179,9 @@ async function setupSendAs() {
   const existingSendAs = new Set(sendAsRes.data.sendAs.map(s => s.sendAsEmail));
   console.log('[Gmail] Existing send-as:', Array.from(existingSendAs));
 
-  const displayNames = {
-    hello: 'The Closet Story',
-    support: 'The Closet Story Support',
-    orders: 'The Closet Story Orders',
-    namrata: 'Namrata',
-    samridhi: 'Samridhi',
-  };
-
-  for (const addr of addresses) {
-    if (existingSendAs.has(addr)) {
-      console.log('[Gmail] Send-as already exists:', addr);
-      continue;
-    }
-    const [localPart] = addr.split('@');
-    console.log('[Gmail] Adding send-as:', addr);
-    try {
-      await gmail.users.settings.sendAs.create({
-        userId: 'me',
-        requestBody: {
-          sendAsEmail: addr,
-          displayName: displayNames[localPart] || 'The Closet Story',
-        },
-      });
-      console.log('[Gmail] Send-as added (verification email sent):', addr);
-    } catch (e) {
-      console.error(`[Gmail] Failed to add send-as ${addr}:`, e.message);
-    }
-  }
+  // sendAs.create is blocked for consumer Gmail accounts and retired by Google
+  // in January 2027. Report only; configure SMTP aliases in Linear Mail instead.
+  console.log('[Gmail] Existing send-as list is read-only. Add domain identities in Linear Mail Settings.');
 }
 
 async function main() {

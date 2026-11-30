@@ -76,12 +76,9 @@ export default function InboxPage() {
 
   const lastPushAtRef = useRef(null);
 
-  useEffect(() => {
-    const intervalId = setInterval(() => {
-      fetch("/api/cron").catch(() => {});
-    }, 60000);
-    return () => clearInterval(intervalId);
-  }, []);
+  // Scheduled sends and watch renewals run only through the authenticated
+  // Vercel cron (vercel.json). Client polling was removed: it had no auth
+  // header and triggered global cron on every page view in development.
 
   // Keep refs in sync with state
   useEffect(() => { composeOpenRef.current = composeOpen; }, [composeOpen]);
@@ -124,11 +121,12 @@ export default function InboxPage() {
     
     if (result.type === "SCHEDULE") {
       try {
-        await fetch("/api/gmail/schedule", {
+        const scheduleRes = await fetch("/api/gmail/schedule", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "SEND_LATER", executeAt: result.executeAt, ...result.payload })
+          body: JSON.stringify({ executeAt: result.executeAt, ...result.payload })
         });
+        if (!scheduleRes.ok) throw new Error("Schedule request failed");
         if (result.draftId) {
           await fetch("/api/gmail/draft", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }) });
         }
@@ -160,11 +158,12 @@ export default function InboxPage() {
         clearInterval(countdownTimerId);
         setUndoToast("");
         try {
-          await fetch("/api/gmail/send", {
+          const sendRes = await fetch("/api/gmail/send", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(result.payload)
           });
+          if (!sendRes.ok) throw new Error("Send request failed");
           // Delete draft only AFTER successful send
           if (result.draftId) {
             fetch("/api/gmail/draft", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }) }).catch(e => console.error("Draft cleanup failed:", e));
@@ -1124,7 +1123,7 @@ export default function InboxPage() {
         ) : activeEmail ? (
           space === "Drafts" ? (
             <ComposeModal 
-              userEmail={activeEmail.from?.split('<')[1]?.replace('>', '') || "me"}
+              userEmail={accounts.find(a => a.id === activeEmail.accountId)?.email || accounts.find(a => a.id === activeAccountId)?.email || "me"}
               initialDraftId={activeEmail.id}
               initialTo={activeEmail.to}
               initialSubject={activeEmail.subject}
@@ -1315,6 +1314,7 @@ export default function InboxPage() {
               {activeEmail.threadMessages && activeEmail.threadMessages.length > 0 && (
                 <div style={{ marginTop: '24px', marginBottom: '8px' }}>
                   <AIAssistant
+                    key={activeEmail.id}
                     emailContent={activeEmail.threadMessages.map(m => m.text || m.html?.replace(/<[^>]+>/g, '')).join('\n')}
                     onAction={(action, result) => {
                       if (action === 'reply') {

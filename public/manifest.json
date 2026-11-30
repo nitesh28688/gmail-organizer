@@ -1,11 +1,11 @@
 {
-  "name": "Gmail Organizer",
-  "short_name": "Organizer",
-  "description": "Your premium, custom email client.",
+  "name": "Linear Mail",
+  "short_name": "Linear Mail",
+  "description": "A premium, custom email client and organizer.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#030712",
-  "theme_color": "#030712",
+  "background_color": "#080808",
+  "theme_color": "#080808",
   "icons": [
     {
       "src": "/icon-192x192.png",

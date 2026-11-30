@@ -24,7 +24,7 @@ node auth.js
 
 Browser opens → sign in as nanoliss.in@gmail.com → approve → `token.json` saved.
 
-### Step 3 — Create labels + filters + Send As aliases
+### Step 3 — Create labels + filters
 
 ```
 node setup.js
@@ -32,8 +32,10 @@ node setup.js
 
 - Creates all labels (skips existing ones)
 - Creates all filters (skips existing ones)
-- Adds Send As aliases for `nitesh@linearventures.in` and `hello@nanoliss.com`
-  - Gmail will send a **verification email** to each alias — click the link to confirm
+- Lists existing Gmail send-as entries **read-only**. Google retires third-party
+  Send-as in January 2027 and blocks `sendAs.create` for consumer accounts, so
+  aliases are no longer created here. Add domain From identities in Linear Mail
+  under Settings → From identities & SMTP, backed by an encrypted SMTP credential.
 
 ### Step 4 — Audit existing inbox
 

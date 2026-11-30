@@ -16,7 +16,7 @@ export async function POST(request) {
     await markAsRead(session.user.id, messages);
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Mark Read Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Mark Read Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

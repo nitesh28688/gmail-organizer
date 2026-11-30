@@ -12,7 +12,7 @@ export async function POST(request) {
     const result = await performAuditChunk(session.user.id, accountId, cursor ?? null);
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Audit chunk error:", error);
+    console.error("Audit chunk error:", error?.message || "unknown error");
     return NextResponse.json({ error: "Audit chunk failed" }, { status: 500 });
   }
 }

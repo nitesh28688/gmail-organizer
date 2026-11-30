@@ -4,9 +4,9 @@ export const metadata = {
 
 export default function PrivacyPage() {
   return (
-    <div style={{ maxWidth: '720px', margin: '0 auto', padding: '64px 32px', fontFamily: 'Inter, sans-serif', lineHeight: '1.7', color: '#111827' }}>
+    <div style={{ maxWidth: '720px', margin: '0 auto', padding: '64px 32px', fontFamily: 'var(--font-sans)', lineHeight: '1.7', color: 'var(--text-primary)' }}>
       <h1 style={{ fontSize: '2rem', fontWeight: 700, marginBottom: '8px' }}>Privacy Policy</h1>
-      <p style={{ color: '#6b7280', marginBottom: '40px' }}>Last updated: June 2026</p>
+      <p style={{ color: 'var(--text-secondary)', marginBottom: '40px' }}>Last updated: June 2026</p>
 
       <section style={{ marginBottom: '32px' }}>
         <h2 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '12px' }}>What is Linear Mail?</h2>
@@ -46,7 +46,7 @@ export default function PrivacyPage() {
 
       <section style={{ marginBottom: '32px' }}>
         <h2 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '12px' }}>Data retention and deletion</h2>
-        <p>You can disconnect your account at any time by clicking Sign Out and then revoking Linear Mail&apos;s access from your <a href="https://myaccount.google.com/permissions" style={{ color: '#4f46e5' }}>Google account permissions page</a>. This removes all stored OAuth tokens. Any tracking metadata associated with your account is deleted on request — email us to request deletion.</p>
+        <p>You can disconnect your account at any time by clicking Sign Out and then revoking Linear Mail&apos;s access from your <a href="https://myaccount.google.com/permissions" style={{ color: 'var(--accent)' }}>Google account permissions page</a>. This removes all stored OAuth tokens. Any tracking metadata associated with your account is deleted on request — email us to request deletion.</p>
       </section>
 
       <section style={{ marginBottom: '32px' }}>
@@ -56,16 +56,15 @@ export default function PrivacyPage() {
 
       <section style={{ marginBottom: '32px' }}>
         <h2 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '12px' }}>Google API Limited Use disclosure</h2>
-        <p>Linear Mail&apos;s use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" style={{ color: '#4f46e5' }}>Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+        <p>Linear Mail&apos;s use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" style={{ color: 'var(--accent)' }}>Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
       </section>
 
       <section style={{ marginBottom: '32px' }}>
         <h2 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '12px' }}>Contact</h2>
-        <p>Questions about this policy? Email <a href="mailto:shool007@gmail.com" style={{ color: '#4f46e5' }}>shool007@gmail.com</a>.</p>
+        <p>Questions about this policy? Email <a href="mailto:shool007@gmail.com" style={{ color: 'var(--accent)' }}>shool007@gmail.com</a>.</p>
       </section>
 
-      <p style={{ marginTop: '48px', fontSize: '0.85rem', color: '#9ca3af' }}>Linear Mail is operated by Linear Ventures, India.</p>
+      <p style={{ marginTop: '48px', fontSize: '0.85rem', color: 'var(--text-muted)' }}>Linear Mail is operated by Linear Ventures, India.</p>
     </div>
   );
 }
-

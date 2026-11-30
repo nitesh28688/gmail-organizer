@@ -1,35 +1,48 @@
 import { NextResponse } from "next/server";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { prisma } from "../../../lib/prisma";
 import { sendEmail, unsnoozeMessages, getGmailClient } from "../../../lib/gmail";
 
+function isAuthorized(request) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  const header = request.headers.get("authorization") || "";
+  const expected = createHash("sha256").update(`Bearer ${secret}`).digest();
+  const actual = createHash("sha256").update(header).digest();
+  return timingSafeEqual(expected, actual);
+}
+
 export async function GET(request) {
-  // Vercel Cron will hit this route via GET
-  // Verify it's actually Vercel calling it
-  const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}` && process.env.NODE_ENV !== 'development') {
+  // Vercel Cron is the only caller. Fail closed: no bypass in development,
+  // and no "Bearer undefined" credential when CRON_SECRET is unset.
+  if (!isAuthorized(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const now = new Date();
 
-    // 1. Process Scheduled Tasks
     const tasks = await prisma.scheduledTask.findMany({
-      where: {
-        status: "PENDING",
-        executeAt: { lte: now }
-      },
-      take: 20 // Process in batches
+      where: { status: "PENDING", executeAt: { lte: now } },
+      take: 50,
+      orderBy: { executeAt: "asc" },
     });
 
     let processedTasks = 0;
     for (const task of tasks) {
+      // Atomic claim prevents a second cron run (or retry) from re-sending.
+      const claim = await prisma.scheduledTask.updateMany({
+        where: { id: task.id, status: "PENDING" },
+        data: { status: "IN_PROGRESS" },
+      });
+      if (claim.count === 0) continue;
+
       try {
         const payload = JSON.parse(task.payload);
 
         if (task.type === "SEND_LATER") {
-          const { accountId, ...emailData } = payload;
-          await sendEmail(task.userId, accountId, emailData);
+          const { accountId, aliasId, ...emailData } = payload;
+          await sendEmail(task.userId, accountId, { ...emailData, aliasId });
         } else if (task.type === "SNOOZE") {
           const { accountId, messageId } = payload;
           await unsnoozeMessages(task.userId, [{ id: messageId, accountId }]);
@@ -37,73 +50,62 @@ export async function GET(request) {
 
         await prisma.scheduledTask.update({
           where: { id: task.id },
-          data: { status: "DONE" }
+          data: { status: "DONE", attempts: { increment: 1 } },
         });
         processedTasks++;
       } catch (err) {
-        console.error(`Task ${task.id} failed:`, err);
+        console.error(`Task ${task.id} failed:`, err?.message || "unknown error");
         await prisma.scheduledTask.update({
           where: { id: task.id },
-          data: { status: "FAILED" }
+          data: {
+            status: "FAILED",
+            attempts: { increment: 1 },
+            lastError: String(err?.message || "unknown error").slice(0, 500),
+          },
         });
       }
     }
 
-    // 2. Process Gmail Watch Renewals
     let watchesRenewed = 0;
     if (process.env.PUBSUB_TOPIC_NAME) {
       const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-      
       const accountsToWatch = await prisma.account.findMany({
         where: {
           provider: "google",
           OR: [
             { gmailWatchExpiry: null },
-            { gmailWatchExpiry: { lt: tomorrow } }
-          ]
+            { gmailWatchExpiry: { lt: tomorrow } },
+          ],
         },
-        take: 10 // Batch to avoid hitting API limits
+        take: 10,
       });
 
       for (const account of accountsToWatch) {
         try {
           const gmail = await getGmailClient(account.userId, account.id);
-          const profileRes = await gmail.users.getProfile({ userId: 'me' });
-          const emailAddress = profileRes.data.emailAddress;
-
+          const profileRes = await gmail.users.getProfile({ userId: "me" });
           await gmail.users.watch({
-            userId: 'me',
+            userId: "me",
             requestBody: {
               topicName: process.env.PUBSUB_TOPIC_NAME,
-              labelIds: ['INBOX', 'SENT']
-            }
+              labelIds: ["INBOX", "SENT"],
+            },
           });
-
-          // Watches expire in 7 days, so we set our DB expiry to 6 days
-          const expiry = new Date();
-          expiry.setDate(expiry.getDate() + 6);
-
+          const expiry = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000);
           await prisma.account.update({
             where: { id: account.id },
-            data: {
-              gmailAddress: emailAddress,
-              gmailWatchExpiry: expiry
-            }
+            data: { gmailAddress: profileRes.data.emailAddress, gmailWatchExpiry: expiry },
           });
           watchesRenewed++;
         } catch (err) {
-          console.error(`Failed to renew watch for account ${account.id}:`, err);
+          console.error(`Watch renewal failed for account ${account.id}:`, err?.message || "unknown error");
         }
       }
     }
 
-    return NextResponse.json({ 
-      success: true, 
-      processedTasks, 
-      watchesRenewed 
-    });
+    return NextResponse.json({ success: true, processedTasks, watchesRenewed });
   } catch (error) {
-    console.error("Cron Error:", error);
+    console.error("Cron Error:", error?.message || "unknown error");
     return NextResponse.json({ error: "Cron execution failed" }, { status: 500 });
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 const FEATURES = [
@@ -33,44 +33,86 @@ export default function OnboardingModal() {
   });
   const router = useRouter();
   const searchParams = useSearchParams();
+  const dialogRef = useRef(null);
 
-  const dismiss = () => {
+  const dismiss = useCallback(() => {
     localStorage.setItem("lm_onboarded", "1");
     setShow(false);
-  };
+  }, []);
 
-  const goToSettings = () => {
+  const goToSettings = useCallback(() => {
     localStorage.setItem("lm_onboarded", "1");
     setShow(false);
     const accountId = searchParams.get("account") || "";
     router.push(`/settings?account=${accountId}`);
-  };
+  }, [router, searchParams]);
+
+  useEffect(() => {
+    if (!show) return;
+    const previouslyFocused = document.activeElement;
+    const focusable = () => dialogRef.current
+      ? Array.from(dialogRef.current.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      : [];
+    focusable()[0]?.focus();
+
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        dismiss();
+      } else if (e.key === "Tab") {
+        const items = focusable();
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
+    };
+  }, [show, dismiss]);
 
   if (!show) return null;
 
   return (
-    <div style={{
-      position: "fixed", inset: 0, zIndex: 99999,
+    <div role="presentation" style={{
+      position: "fixed", inset: 0, zIndex: 'var(--z-modal)',
       background: "rgba(0,0,0,0.6)", backdropFilter: "blur(6px)",
       display: "flex", alignItems: "center", justifyContent: "center",
       padding: "24px"
     }}>
-      <div className="pop-in" style={{
-        background: "var(--bg-surface)",
-        border: "1px solid var(--glass-border)",
-        borderRadius: "20px",
-        boxShadow: "0 32px 64px rgba(0,0,0,0.5)",
-        maxWidth: "520px", width: "100%",
-        padding: "40px",
-        display: "flex", flexDirection: "column", gap: "28px"
-      }}>
+      <div
+        ref={dialogRef}
+        className="pop-in"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lm-onboarding-title"
+        aria-describedby="lm-onboarding-desc"
+        style={{
+          background: "var(--bg-surface)",
+          border: "1px solid var(--glass-border)",
+          borderRadius: "var(--radius-2xl)",
+          boxShadow: "var(--shadow-lg)",
+          maxWidth: "520px", width: "100%",
+          padding: "40px",
+          display: "flex", flexDirection: "column", gap: "28px"
+        }}
+      >
         {/* Header */}
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: "2.4rem", marginBottom: "12px" }}>✉️</div>
-          <h2 style={{ fontSize: "1.6rem", fontWeight: 700, margin: 0, marginBottom: "8px" }}>
+          <div aria-hidden="true" style={{ fontSize: "2.4rem", marginBottom: "12px" }}>✉️</div>
+          <h2 id="lm-onboarding-title" style={{ fontSize: "1.6rem", fontWeight: 700, margin: 0, marginBottom: "8px" }}>
             Welcome to Linear Mail
           </h2>
-          <p style={{ color: "var(--text-secondary)", margin: 0, fontSize: "0.95rem" }}>
+          <p id="lm-onboarding-desc" style={{ color: "var(--text-secondary)", margin: 0, fontSize: "0.95rem" }}>
             A smarter Gmail client for people who get too many emails.
             Here&apos;s what makes it different:
           </p>
@@ -80,11 +122,11 @@ export default function OnboardingModal() {
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
           {FEATURES.map(f => (
             <div key={f.title} style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
-              <span style={{
+              <span aria-hidden="true" style={{
                 fontSize: "1.4rem", lineHeight: 1,
                 width: "40px", height: "40px", flexShrink: 0,
                 display: "flex", alignItems: "center", justifyContent: "center",
-                background: "rgba(99,102,241,0.1)", borderRadius: "10px"
+                background: "var(--accent-soft)", borderRadius: "var(--radius-lg)"
               }}>
                 {f.icon}
               </span>
@@ -99,6 +141,7 @@ export default function OnboardingModal() {
         {/* Actions */}
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <button
+            type="button"
             onClick={goToSettings}
             className="btn-primary"
             style={{ width: "100%", padding: "14px", fontSize: "1rem" }}
@@ -106,11 +149,12 @@ export default function OnboardingModal() {
             Set up my categories →
           </button>
           <button
+            type="button"
             onClick={dismiss}
             style={{
               width: "100%", padding: "12px",
               background: "transparent", border: "1px solid var(--glass-border)",
-              borderRadius: "12px", color: "var(--text-secondary)",
+              borderRadius: "var(--radius-lg)", color: "var(--text-secondary)",
               cursor: "pointer", fontSize: "0.9rem"
             }}
           >
@@ -118,9 +162,9 @@ export default function OnboardingModal() {
           </button>
         </div>
 
-        <p style={{ textAlign: "center", margin: 0, fontSize: "0.78rem", color: "var(--text-secondary)" }}>
+        <p style={{ textAlign: "center", margin: 0, fontSize: "0.78rem", color: "var(--text-muted)" }}>
           By using Linear Mail you agree to our{" "}
-          <a href="/privacy" target="_blank" style={{ color: "var(--accent)" }}>Privacy Policy</a>.
+          <a href="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: "var(--accent)" }}>Privacy Policy</a>.
         </p>
       </div>
     </div>

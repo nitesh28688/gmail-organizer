@@ -16,7 +16,7 @@ export async function POST(request) {
     await archiveMessages(session.user.id, messages);
     return NextResponse.json({ success: true, count: messages.length });
   } catch (error) {
-    console.error("Archive Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Archive Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

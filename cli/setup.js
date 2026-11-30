@@ -159,24 +159,12 @@ async function ensureFilters(gmail, labelMap) {
 }
 
 async function ensureSendAs(gmail) {
+  // Google retires third-party Send-as in January 2027 and blocks sendAs.create
+  // for consumer accounts. List only; add identities in Linear Mail Settings.
   const res = await gmail.users.settings.sendAs.list({ userId: 'me' });
-  const existing = new Set(res.data.sendAs.map(s => s.sendAsEmail));
-
-  for (const alias of SEND_AS_ALIASES) {
-    if (existing.has(alias.sendAsEmail)) {
-      console.log(`  [exists] sendAs ${alias.sendAsEmail}`);
-      continue;
-    }
-    try {
-      await gmail.users.settings.sendAs.create({
-        userId: 'me',
-        requestBody: alias,
-      });
-      console.log(`  [created] sendAs ${alias.sendAsEmail} — CHECK EMAIL for verification link!`);
-    } catch (e) {
-      console.warn(`  [warn] sendAs ${alias.sendAsEmail}: ${e.message}`);
-    }
-  }
+  const existing = res.data.sendAs || [];
+  console.log(`  [info] Gmail send-as entries: ${existing.map(s => s.sendAsEmail).join(', ') || 'none'}`);
+  console.log('  [info] To send as a domain address, add an SMTP alias in Linear Mail Settings → From identities & SMTP.');
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────

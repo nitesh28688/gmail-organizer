@@ -26,7 +26,7 @@ export async function GET(request) {
       headers: { "Cache-Control": "no-store, no-cache, must-revalidate" }
     });
   } catch (error) {
-    console.error("Ping Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Ping Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

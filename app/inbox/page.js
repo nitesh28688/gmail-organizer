@@ -3,7 +3,11 @@ import InboxClient from "./InboxClient";
 
 export default function InboxPage() {
   return (
-    <Suspense fallback={<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-secondary)' }}>Loading inbox data...</div>}>
+    <Suspense fallback={
+      <div role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', maxWidth: 'var(--list-pane-width)', color: 'var(--text-secondary)' }}>
+        Loading inbox…
+      </div>
+    }>
       <InboxClient />
     </Suspense>
   );

@@ -48,41 +48,43 @@ export default function LoginPortal() {
   return (
     <div style={{
       minHeight: '100vh',
-      background: '#090a0f',
-      color: '#f9fafb',
-      fontFamily: 'Inter, sans-serif',
+      background: 'var(--bg-color)',
+      color: 'var(--text-primary)',
+      fontFamily: 'var(--font-sans)',
       overflowX: 'hidden',
     }}>
       {/* Ambient background */}
-      <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 0 }}>
-        <div style={{ position: 'absolute', top: '-20%', left: '-10%', width: '50vw', height: '50vw', background: 'rgba(99,102,241,0.12)', filter: 'blur(120px)', borderRadius: '50%' }} />
-        <div style={{ position: 'absolute', bottom: '-10%', right: '-10%', width: '40vw', height: '40vw', background: 'rgba(16,185,129,0.08)', filter: 'blur(100px)', borderRadius: '50%' }} />
+      <div aria-hidden="true" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 0 }}>
+        <div style={{ position: 'absolute', top: '-20%', left: '-10%', width: '50vw', height: '50vw', background: 'var(--accent-glow)', filter: 'blur(120px)', borderRadius: '50%' }} />
+        <div style={{ position: 'absolute', bottom: '-10%', right: '-10%', width: '40vw', height: '40vw', background: 'var(--success-soft)', filter: 'blur(100px)', borderRadius: '50%' }} />
       </div>
 
       {/* Nav */}
-      <nav style={{
-        position: 'sticky', top: 0, zIndex: 100,
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
-        background: 'rgba(9,10,15,0.8)', backdropFilter: 'blur(16px)',
+      <nav aria-label="Main" style={{
+        position: 'sticky', top: 0, zIndex: 'var(--z-sticky)',
+        borderBottom: '1px solid var(--glass-border)',
+        background: 'var(--glass-bg)', backdropFilter: 'blur(16px)',
         padding: '0 48px', height: '64px',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <img src="/logo-lv.png" alt="" style={{ width: '28px', height: '28px', objectFit: 'contain' }} onError={(e) => e.target.style.display='none'} />
-          <span style={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '-0.02em' }}>Linear Mail</span>
+          <img src="/logo-lv.png" alt="" aria-hidden="true" style={{ width: '28px', height: '28px', objectFit: 'contain' }} onError={(e) => e.target.style.display='none'} />
+          <span style={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '-0.02em', fontFamily: 'var(--font-display)' }}>Linear Mail</span>
         </div>
         <button
+          type="button"
           onClick={handleLogin}
           disabled={loading}
+          aria-busy={loading}
           style={{
-            padding: '8px 20px', borderRadius: '10px',
-            background: 'rgba(255,255,255,0.08)',
-            border: '1px solid rgba(255,255,255,0.12)',
-            color: '#fff', fontWeight: 600, fontSize: '0.9rem',
-            cursor: 'pointer', transition: 'all 0.2s'
+            padding: '8px 20px', borderRadius: 'var(--radius-lg)',
+            background: 'var(--text-primary)',
+            border: '1px solid var(--glass-border)',
+            color: 'var(--bg)', fontWeight: 600, fontSize: '0.9rem',
+            cursor: 'pointer', transition: `all var(--motion-base) var(--ease-standard)`
           }}
-          onMouseOver={e => e.currentTarget.style.background = 'rgba(255,255,255,0.14)'}
-          onMouseOut={e => e.currentTarget.style.background = 'rgba(255,255,255,0.08)'}
+          onMouseOver={e => { if (!loading) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = 'var(--on-accent)'; } }}
+          onMouseOut={e => { e.currentTarget.style.background = 'var(--text-primary)'; e.currentTarget.style.color = 'var(--bg)'; }}
         >
           {loading ? 'Signing in…' : 'Sign in'}
         </button>
@@ -97,11 +99,11 @@ export default function LoginPortal() {
       }}>
         <div style={{
           display: 'inline-block', marginBottom: '24px',
-          padding: '5px 14px', borderRadius: '20px',
-          background: 'rgba(99,102,241,0.15)',
-          border: '1px solid rgba(99,102,241,0.3)',
+          padding: '5px 14px', borderRadius: 'var(--radius-full)',
+          background: 'var(--accent-soft)',
+          border: '1px solid var(--accent-border)',
           fontSize: '0.82rem', fontWeight: 600,
-          color: '#a5b4fc', letterSpacing: '0.04em',
+          color: 'var(--accent)', letterSpacing: '0.04em',
           textTransform: 'uppercase'
         }}>
           By Linear Ventures
@@ -111,7 +113,7 @@ export default function LoginPortal() {
           fontSize: 'clamp(2.4rem, 6vw, 4rem)',
           fontWeight: 800, letterSpacing: '-0.04em',
           lineHeight: 1.1, marginBottom: '24px',
-          background: 'linear-gradient(135deg, #ffffff 60%, #a5b4fc)',
+          background: 'linear-gradient(135deg, var(--text-primary) 60%, var(--accent))',
           WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
         }}>
           Linear Mail
@@ -119,29 +121,31 @@ export default function LoginPortal() {
 
         <p style={{
           fontSize: 'clamp(1rem, 2.5vw, 1.25rem)',
-          color: '#9ca3af', lineHeight: 1.7,
+          color: 'var(--text-secondary)', lineHeight: 1.7,
           marginBottom: '48px', maxWidth: '540px', margin: '0 auto 48px',
         }}>
           A smarter Gmail client. Organise your inbox with AI-powered rules, track email opens, schedule sends, and actually get to inbox zero.
         </p>
 
         <button
+          type="button"
           onClick={handleLogin}
           disabled={loading}
+          aria-busy={loading}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: '12px',
-            padding: '16px 36px', borderRadius: '14px',
-            background: 'linear-gradient(to right, #ffffff, #f3f4f6)',
-            color: '#111', fontWeight: 700, fontSize: '1.05rem',
+            padding: '16px 36px', borderRadius: 'var(--radius-xl)',
+            background: 'var(--text-primary)',
+            color: 'var(--bg)', fontWeight: 700, fontSize: '1.05rem',
             border: 'none', cursor: loading ? 'default' : 'pointer',
-            transition: 'all 0.2s',
-            boxShadow: '0 4px 24px rgba(255,255,255,0.15)',
+            transition: `all var(--motion-base) var(--ease-standard)`,
+            boxShadow: 'var(--shadow-md)',
             opacity: loading ? 0.7 : 1,
           }}
           onMouseOver={e => { if (!loading) e.currentTarget.style.transform = 'translateY(-2px)' }}
           onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none">
             <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
             <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
             <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
@@ -150,7 +154,7 @@ export default function LoginPortal() {
           {loading ? 'Signing in…' : 'Continue with Google'}
         </button>
 
-        <p style={{ marginTop: '16px', fontSize: '0.82rem', color: '#6b7280' }}>
+        <p style={{ marginTop: '16px', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
           Free to use · No credit card required
         </p>
       </section>
@@ -163,7 +167,7 @@ export default function LoginPortal() {
       }}>
         <h2 style={{
           textAlign: 'center', fontSize: '1.6rem', fontWeight: 700,
-          letterSpacing: '-0.02em', marginBottom: '48px', color: '#f9fafb',
+          letterSpacing: '-0.02em', marginBottom: '48px', color: 'var(--text-primary)',
         }}>
           Everything your inbox is missing
         </h2>
@@ -176,19 +180,19 @@ export default function LoginPortal() {
           {FEATURES.map(f => (
             <div key={f.title} style={{
               padding: '28px',
-              background: 'rgba(255,255,255,0.03)',
-              border: '1px solid rgba(255,255,255,0.07)',
-              borderRadius: '16px',
-              transition: 'border-color 0.2s',
+              background: 'var(--glass-bg)',
+              border: '1px solid var(--glass-border)',
+              borderRadius: 'var(--radius-xl)',
+              transition: `border-color var(--motion-base) var(--ease-standard)`,
             }}
-              onMouseOver={e => e.currentTarget.style.borderColor = 'rgba(99,102,241,0.4)'}
-              onMouseOut={e => e.currentTarget.style.borderColor = 'rgba(255,255,255,0.07)'}
+              onMouseOver={e => e.currentTarget.style.borderColor = 'var(--accent-border)'}
+              onMouseOut={e => e.currentTarget.style.borderColor = 'var(--glass-border)'}
             >
-              <div style={{ fontSize: '1.8rem', marginBottom: '16px' }}>{f.icon}</div>
-              <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '10px', color: '#f9fafb' }}>
+              <div aria-hidden="true" style={{ fontSize: '1.8rem', marginBottom: '16px' }}>{f.icon}</div>
+              <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '10px', color: 'var(--text-primary)' }}>
                 {f.title}
               </h3>
-              <p style={{ fontSize: '0.9rem', color: '#9ca3af', lineHeight: 1.6, margin: 0 }}>
+              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6, margin: 0 }}>
                 {f.desc}
               </p>
             </div>
@@ -203,28 +207,30 @@ export default function LoginPortal() {
       }}>
         <div style={{
           display: 'inline-block', padding: '48px 64px',
-          background: 'rgba(99,102,241,0.08)',
-          border: '1px solid rgba(99,102,241,0.2)',
-          borderRadius: '24px',
+          background: 'var(--accent-soft)',
+          border: '1px solid var(--accent-border)',
+          borderRadius: 'var(--radius-2xl)',
         }}>
           <h2 style={{ fontSize: '1.8rem', fontWeight: 700, marginBottom: '12px', letterSpacing: '-0.02em' }}>
             Ready to take back your inbox?
           </h2>
-          <p style={{ color: '#9ca3af', marginBottom: '32px', fontSize: '1rem' }}>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: '32px', fontSize: '1rem' }}>
             Sign in with Google in seconds. Works with any Gmail account.
           </p>
           <button
+            type="button"
             onClick={handleLogin}
             disabled={loading}
+            aria-busy={loading}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: '12px',
-              padding: '14px 32px', borderRadius: '12px',
-              background: '#6366f1', color: '#fff',
+              padding: '14px 32px', borderRadius: 'var(--radius-lg)',
+              background: 'var(--accent)', color: 'var(--on-accent)',
               fontWeight: 700, fontSize: '1rem',
-              border: 'none', cursor: 'pointer', transition: 'all 0.2s',
+              border: 'none', cursor: 'pointer', transition: 'all var(--motion-base) var(--ease-standard)',
             }}
-            onMouseOver={e => e.currentTarget.style.background = '#818cf8'}
-            onMouseOut={e => e.currentTarget.style.background = '#6366f1'}
+            onMouseOver={e => e.currentTarget.style.background = 'var(--accent-hover)'}
+            onMouseOut={e => e.currentTarget.style.background = 'var(--accent)'}
           >
             Get started free →
           </button>
@@ -234,24 +240,22 @@ export default function LoginPortal() {
       {/* Footer */}
       <footer style={{
         position: 'relative', zIndex: 1,
-        borderTop: '1px solid rgba(255,255,255,0.06)',
+        borderTop: '1px solid var(--glass-border)',
         padding: '24px 48px',
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         flexWrap: 'wrap', gap: '12px',
-        fontSize: '0.85rem', color: '#6b7280',
+        fontSize: '0.85rem', color: 'var(--text-muted)',
       }}>
         <span>© 2026 Linear Ventures. All rights reserved.</span>
         <div style={{ display: 'flex', gap: '24px' }}>
-          <Link href="/privacy" style={{ color: '#6b7280', textDecoration: 'none' }}
-            onMouseOver={e => e.currentTarget.style.color = '#9ca3af'}
-            onMouseOut={e => e.currentTarget.style.color = '#6b7280'}
+          <Link href="/privacy" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}
+            onMouseOver={e => e.currentTarget.style.color = 'var(--text-primary)'}
+            onMouseOut={e => e.currentTarget.style.color = 'var(--text-muted)'}
           >
             Privacy Policy
           </Link>
         </div>
       </footer>
-
-      <style dangerouslySetInnerHTML={{__html: `* { box-sizing: border-box; margin: 0; padding: 0; }`}} />
     </div>
   );
 }

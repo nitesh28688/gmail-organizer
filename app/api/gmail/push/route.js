@@ -1,41 +1,50 @@
 import { NextResponse } from "next/server";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { prisma } from "../../../../lib/prisma";
 
+function isAuthorized(request) {
+  const secret = process.env.PUBSUB_WEBHOOK_SECRET;
+  if (!secret) return false;
+  const header = request.headers.get("x-pubsub-secret") || "";
+  const expected = createHash("sha256").update(secret).digest();
+  const actual = createHash("sha256").update(header).digest();
+  return timingSafeEqual(expected, actual);
+}
+
 export async function POST(request) {
+  // Pub/Sub push notifications mutate tenant state. Require a secret in the
+  // subscription's push config (attributes or x-pubsub-secret header).
+  if (!isAuthorized(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const body = await request.json();
-    
-    if (!body.message || !body.message.data) {
+    const encoded = body?.message?.data;
+    if (!encoded) {
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
     }
 
-    const decodedData = Buffer.from(body.message.data, 'base64').toString('utf-8');
-    const payload = JSON.parse(decodedData);
-
-    const emailAddress = payload.emailAddress;
+    const payload = JSON.parse(Buffer.from(encoded, "base64").toString("utf-8"));
+    const emailAddress = payload.emailAddress?.toLowerCase();
     const historyId = payload.historyId ? String(payload.historyId) : null;
 
-    if (!emailAddress) {
-       return NextResponse.json({ error: "No email address in payload" }, { status: 400 });
+    if (!emailAddress || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailAddress)) {
+      return NextResponse.json({ error: "No valid email address in payload" }, { status: 400 });
     }
 
-    // Find all accounts that match this email address and update them
-    // We update gmailPushAt so the client knows new mail arrived
     await prisma.account.updateMany({
-      where: { gmailAddress: emailAddress },
+      where: { provider: "google", gmailAddress: emailAddress },
       data: {
         gmailPushAt: new Date(),
-        ...(historyId && { gmailHistoryId: historyId })
-      }
+        ...(historyId && { gmailHistoryId: historyId }),
+      },
     });
 
-    console.log(`[Pub/Sub Webhook] Processed push notification for ${emailAddress}`);
-
-    // Return 200 so Google knows we received it successfully
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("[Pub/Sub Webhook] Error processing push:", error);
-    // Returning 200 even on error prevents Pub/Sub from infinitely retrying if it's an unparseable payload
-    return NextResponse.json({ error: "Processing failed" }, { status: 200 });
+    console.error("[Pub/Sub Webhook] Error:", error?.message || "unknown error");
+    // 500 so Pub/Sub retries a transient failure; 400s above are permanent.
+    return NextResponse.json({ error: "Processing failed" }, { status: 500 });
   }
 }

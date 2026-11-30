@@ -1,4 +1,5 @@
 import { getServerSession } from "next-auth";
+import { randomUUID } from "node:crypto";
 import { authOptions } from "../../auth/[...nextauth]/route";
 import { sendEmail } from "../../../../lib/gmail";
 import { prisma } from "../../../../lib/prisma";
@@ -11,21 +12,24 @@ export async function POST(req) {
   }
 
   try {
-    let { accountId, body, ...restBody } = await req.json();
+    const payload = await req.json();
+    if (Object.prototype.hasOwnProperty.call(payload, "from")) {
+      return NextResponse.json({ error: "From is resolved from your verified alias" }, { status: 400 });
+    }
+    const { accountId, body, aliasId, ...restBody } = payload;
+    if (!accountId) return NextResponse.json({ error: "accountId is required" }, { status: 400 });
 
-    // Generate a unique tracking ID
-    const trackingId = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-    
-    // Inject the invisible pixel at the end of the body
-    const trackingPixelUrl = `${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/track?id=${trackingId}`;
-    const pixelHtml = `<img src="${trackingPixelUrl}" width="1" height="1" style="display:none;" />`;
-    
-    // Append to body (assuming body is HTML)
-    body = (body || "") + pixelHtml;
+    const trackingId = randomUUID();
+    const origin = process.env.APP_URL || process.env.NEXTAUTH_URL || "http://localhost:3000";
+    const trackingPixelUrl = `${origin}/api/track?id=${trackingId}`;
+    const trackingPixelHtml = `<img src="${trackingPixelUrl}" width="1" height="1" style="display:none;" />`;
 
-    const result = await sendEmail(session.user.id, accountId, { body, ...restBody });
+    const result = await sendEmail(session.user.id, accountId, {
+      ...restBody,
+      body: (body || "") + trackingPixelHtml,
+      aliasId,
+    });
 
-    // Store tracking info in DB
     try {
       await prisma.emailTracking.create({
         data: {
@@ -33,16 +37,16 @@ export async function POST(req) {
           messageId: result.id || trackingId,
           subject: restBody.subject || "(No Subject)",
           recipient: restBody.to || "",
-          userId: session.user.id
-        }
+          userId: session.user.id,
+        },
       });
-    } catch(dbErr) {
-      console.error("Failed to store tracking info", dbErr);
+    } catch (dbErr) {
+      console.error("Failed to store tracking info:", dbErr?.message || "unknown error");
     }
 
     return NextResponse.json({ success: true, result });
   } catch (error) {
-    console.error("Failed to send email:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Failed to send email:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Failed to send email" }, { status: 500 });
   }
 }

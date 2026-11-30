@@ -69,7 +69,7 @@ export async function POST(request) {
 
     return NextResponse.json({ summary: text });
   } catch (error) {
-    console.error("AI Summarize error:", error);
-    return NextResponse.json({ error: error.message || "Failed to generate summary" }, { status: 500 });
+    console.error("AI Summarize error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

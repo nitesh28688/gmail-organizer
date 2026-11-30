@@ -29,7 +29,7 @@ export async function POST(request) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Spam Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Spam Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

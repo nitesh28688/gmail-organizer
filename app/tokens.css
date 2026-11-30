@@ -1,0 +1,144 @@
+/* Linear Mail design tokens — single source of truth for colour, type and scale.
+   Contract: dark is the default (:root); `body.light-mode` overrides colour only.
+   Legacy names (--bg-color, --bg-surface, --accent, --glass-*) are kept because
+   components outside the design system still consume them. */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-color: #080808;
+  --bg-surface: #111111;
+  --surface-raised: #1a1a1a;
+  --surface-hover: rgba(255, 255, 255, 0.07);
+  --surface-selected: rgba(197, 168, 92, 0.16);
+  --glass-bg: rgba(18, 18, 18, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.1);
+
+  /* Text */
+  --text-primary: #f5f2ea;
+  --text-secondary: #a8a29a;
+  --text-muted: #8a857c;
+  --on-accent: #0a0805;
+
+  /* Accent — Linear Ventures dark gold */
+  --accent: #c5a85c;
+  --accent-hover: #d4bc7a;
+  --accent-soft: rgba(197, 168, 92, 0.14);
+  --accent-border: rgba(197, 168, 92, 0.32);
+  --accent-glow: rgba(197, 168, 92, 0.12);
+  --focus-ring: var(--accent-hover);
+
+  /* Intent */
+  --danger: #f87171;
+  --warning: #fbbf24;
+  --success: #4ade80;
+  --info: #60a5fa;
+  --danger-soft: rgba(248, 113, 113, 0.12);
+  --warning-soft: rgba(251, 191, 36, 0.12);
+  --success-soft: rgba(74, 222, 128, 0.12);
+  --info-soft: rgba(96, 165, 250, 0.12);
+
+  /* Elevation */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.44);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.52);
+
+  /* Typography (populated by next/font in app/layout.js) */
+  --font-sans: var(--font-inter, "Inter", system-ui, -apple-system, "Segoe UI", sans-serif);
+  --font-display: var(--font-outfit, "Outfit", var(--font-sans));
+}
+
+body.light-mode {
+  color-scheme: light;
+
+  --bg-color: #f7f6f2;
+  --bg-surface: #ffffff;
+  --surface-raised: #efede6;
+  --surface-hover: rgba(0, 0, 0, 0.05);
+  --surface-selected: rgba(122, 92, 30, 0.12);
+  --glass-bg: rgba(255, 255, 255, 0.86);
+  --glass-border: rgba(0, 0, 0, 0.12);
+
+  --text-primary: #1a1814;
+  --text-secondary: #55504a;
+  --text-muted: #6e6860;
+  --on-accent: #ffffff;
+
+  --accent: #7a5c1e;
+  --accent-hover: #5e4514;
+  --accent-soft: rgba(122, 92, 30, 0.1);
+  --accent-border: rgba(122, 92, 30, 0.28);
+  --accent-glow: rgba(122, 92, 30, 0.1);
+  --focus-ring: var(--accent);
+
+  --danger: #b42318;
+  --warning: #8a5a00;
+  --success: #177245;
+  --info: #1d4ed8;
+  --danger-soft: rgba(180, 35, 24, 0.1);
+  --warning-soft: rgba(138, 90, 0, 0.1);
+  --success-soft: rgba(23, 114, 69, 0.1);
+  --info-soft: rgba(29, 78, 216, 0.1);
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.14);
+}
+
+/* Theme-invariant scales */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+  --radius-full: 999px;
+
+  --z-base: 0;
+  --z-sticky: 100;
+  --z-drawer: 200;
+  --z-overlay: 300;
+  --z-dropdown: 400;
+  --z-modal: 500;
+  --z-palette: 600;
+  --z-toast: 700;
+
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 320ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --sidebar-width: 280px;
+  --list-pane-width: 450px;
+}
+
+/* Keyboard focus is always visible, in both themes. */
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Respect the OS motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

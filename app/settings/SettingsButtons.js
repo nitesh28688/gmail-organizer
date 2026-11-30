@@ -167,10 +167,27 @@ export default function SettingsButtons() {
     }).catch(console.error);
   }, [signatureEditor]);
 
-  // Alias
+  // Alias + SMTP credentials
   const [aliasName, setAliasName] = useState("");
   const [aliasEmail, setAliasEmail] = useState("");
   const [aliasStatus, setAliasStatus] = useState("Add Alias");
+  const [accounts, setAccounts] = useState([]);
+  const [aliasAccountId, setAliasAccountId] = useState("");
+  const [aliasType, setAliasType] = useState("GMAIL_HOSTED");
+  const [aliasCredentialId, setAliasCredentialId] = useState("");
+  const [credentials, setCredentials] = useState([]);
+
+  useEffect(() => {
+    fetch("/api/gmail/accounts").then(r => r.json()).then(d => {
+      const list = d.accounts || [];
+      setAccounts(list);
+      setAliasAccountId(current => current || list[0]?.id || "");
+    }).catch(console.error);
+    fetch("/api/settings/smtp").then(r => r.json()).then(d => {
+      setCredentials(d.credentials || []);
+      setAliasCredentialId(current => current || d.credentials?.[0]?.id || "");
+    }).catch(() => {});
+  }, []);
 
   async function fetchRules() {
     setLoadingRules(true);
@@ -358,11 +375,11 @@ export default function SettingsButtons() {
     try {
       const res = await fetch("/api/gmail/alias", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: aliasName, email: aliasEmail })
+        body: JSON.stringify({ accountId: aliasAccountId, email: aliasEmail, displayName: aliasName, type: aliasType, smtpCredentialId: aliasType === "SMTP" ? aliasCredentialId : null })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed");
-      setAliasStatus("Added — check your email to confirm ✅");
+      setAliasStatus("Saved — select it from the composer's From list ✅");
       setAliasName(""); setAliasEmail("");
       setTimeout(() => setAliasStatus("Add Alias"), 5000);
     } catch (e) {
@@ -601,20 +618,44 @@ export default function SettingsButtons() {
 
       {/* ── Section 5: Send-As Alias ── */}
       <section className="glass-panel" style={{ padding: '32px' }}>
-        <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Send-As Alias</h3>
+        <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>From identities & SMTP</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>
-          Add another email address to send from. Google will send a verification email to confirm.
+          Aliases are stored by Linear Mail, not in Gmail Send-as (which Google retires in January 2027). Gmail-hosted aliases send through the Gmail API; domain aliases need an SMTP credential.
         </p>
         <form onSubmit={handleAddAlias} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '480px' }}>
           <div>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Display name</label>
-            <input value={aliasName} onChange={e => setAliasName(e.target.value)} required placeholder="e.g. Nitesh — Nanoliss" style={inputStyle} />
+            <label htmlFor="alias-account" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Connected account</label>
+            <select id="alias-account" value={aliasAccountId} onChange={e => setAliasAccountId(e.target.value)} required style={inputStyle}>
+              {accounts.map(a => <option key={a.id} value={a.id}>{a.email}</option>)}
+            </select>
           </div>
           <div>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Email address</label>
-            <input type="email" value={aliasEmail} onChange={e => setAliasEmail(e.target.value)} required placeholder="e.g. hello@nanoliss.com" style={inputStyle} />
+            <label htmlFor="alias-name" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Display name</label>
+            <input id="alias-name" value={aliasName} onChange={e => setAliasName(e.target.value)} required placeholder="e.g. Nitesh — Nanoliss" style={inputStyle} />
           </div>
-          <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 24px' }} disabled={aliasStatus === "Adding…"}>
+          <div>
+            <label htmlFor="alias-email" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Email address</label>
+            <input id="alias-email" type="email" value={aliasEmail} onChange={e => setAliasEmail(e.target.value)} required placeholder="e.g. hello@nanoliss.com" style={inputStyle} />
+          </div>
+          <div>
+            <label htmlFor="alias-type" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Send through</label>
+            <select id="alias-type" value={aliasType} onChange={e => setAliasType(e.target.value)} style={inputStyle}>
+              <option value="GMAIL_HOSTED">Google-hosted Gmail identity</option>
+              <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (SMTP)</option>
+            </select>
+          </div>
+          {aliasType === "SMTP" && (
+            <div>
+              <label htmlFor="alias-credential" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>SMTP credential</label>
+              <select id="alias-credential" value={aliasCredentialId} onChange={e => setAliasCredentialId(e.target.value)} required style={inputStyle}>
+                {credentials.map(c => <option key={c.id} value={c.id}>{c.label} — {c.host}:{c.port}</option>)}
+              </select>
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                Add credentials through <code>POST /api/settings/smtp</code> (owner only). Secrets are encrypted at rest and never displayed.
+              </p>
+            </div>
+          )}
+          <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 24px' }} disabled={aliasStatus === "Adding…" || accounts.length === 0}>
             {aliasStatus}
           </button>
         </form>

@@ -41,7 +41,8 @@ export default function ComposeModal({
   const [cc, setCc] = useState(initialCc);
   const [bcc, setBcc] = useState(initialBcc);
   const [subject, setSubject] = useState(initialSubject);
-  const [from, setFrom] = useState(userEmail);
+  // Alias id, never a free-form address: the server resolves From itself.
+  const [aliasId, setAliasId] = useState("");
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState(initialAttachments);
   const [draftId, setDraftId] = useState(initialDraftId);
@@ -93,7 +94,7 @@ export default function ComposeModal({
         const res = await fetch("/api/gmail/draft", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ draftId, to, cc, bcc, subject, body: html, from, attachments, accountId: initialAccountId })
+          body: JSON.stringify({ draftId, to, cc, bcc, subject, body: html, aliasId, attachments, accountId: initialAccountId })
         });
         const data = await res.json();
         if (data.draftId) {
@@ -103,7 +104,7 @@ export default function ComposeModal({
         }
       } catch { setSaveStatus("Save failed"); }
     }, 2000);
-  }, [attachments, bcc, cc, draftId, from, getBodyHTML, initialAccountId, subject, to]);
+  }, [attachments, aliasId, bcc, cc, draftId, getBodyHTML, initialAccountId, subject, to]);
 
   // Clean up auto-save timer on unmount
   useEffect(() => {
@@ -120,7 +121,7 @@ export default function ComposeModal({
 
   const handleSend = (e, scheduledDate = null) => {
     if (e) e.preventDefault();
-    const payload = { accountId: initialAccountId, to, cc, bcc, from, subject, body: getBodyHTML(), attachments };
+    const payload = { accountId: initialAccountId, to, cc, bcc, aliasId, subject, body: getBodyHTML(), attachments };
     if (scheduledDate) {
       onClose({ type: "SCHEDULE", payload, draftId, executeAt: scheduledDate });
     } else {
@@ -226,12 +227,12 @@ export default function ComposeModal({
 
         {/* From */}
         <div style={{ display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "6px 16px" }}>
-          <label style={{ width: "60px", color: "var(--text-secondary)", lineHeight: "28px" }}>From:</label>
-          <select value={from} onChange={e => { setFrom(e.target.value); triggerAutoSave(); }} style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "4px", outline: "none" }}>
-            <option value={userEmail}>{userEmail}</option>
-            {aliases.filter(a => a.sendAsEmail.toLowerCase() !== userEmail.toLowerCase()).map(a => (
-              <option key={a.sendAsEmail} value={`"${a.displayName || "Alias"}" <${a.sendAsEmail}>`}>
-                {a.displayName ? `${a.displayName} (${a.sendAsEmail})` : a.sendAsEmail}
+          <label htmlFor="compose-from" style={{ width: "60px", color: "var(--text-secondary)", lineHeight: "28px" }}>From:</label>
+          <select id="compose-from" value={aliasId} onChange={e => { setAliasId(e.target.value); triggerAutoSave(); }} style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "4px", outline: "none" }}>
+            <option value="">Default ({userEmail})</option>
+            {aliases.filter(a => a.email.toLowerCase() !== userEmail.toLowerCase()).map(a => (
+              <option key={a.id} value={a.id}>
+                {a.displayName ? `${a.displayName} (${a.email})` : a.email}{a.type === "SMTP" ? " · SMTP" : ""}
               </option>
             ))}
           </select>

@@ -11,8 +11,8 @@ export async function GET(req) {
     const user = await prisma.user.findUnique({ where: { id: session.user.id } });
     return NextResponse.json({ signature: user?.signature || "" });
   } catch (error) {
-    console.error("Fetch Signature Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Fetch Signature Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }
 
@@ -30,7 +30,7 @@ export async function POST(req) {
 
     return NextResponse.json({ success: true, signature });
   } catch (error) {
-    console.error("Update Signature Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Update Signature Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Request failed" }, { status: 500 });
   }
 }

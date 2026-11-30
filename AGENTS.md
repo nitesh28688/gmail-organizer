@@ -3,3 +3,43 @@
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
+
+# Linear Mail (gmail-organizer-web)
+
+Multi-account Gmail organizer for the Linear Ventures mailboxes. Next.js 16.2.9, React 19.2.4, next-auth v4, Prisma 6.19, Google APIs. Web app at the repo root; the original Node CLI toolkit lives in `cli/` (its own `package.json` and `README.md`).
+
+## Authority and decisions
+
+- **Mail is governed by one authoritative doc:** `C:\Users\mulch\Downloads\Projects\GMAIL-SEND-AS-2027-MIGRATION-PLAN.md`. Point at it; do not copy its tables or decisions into other docs.
+- **Owner decision 2026-11-30:** "Everything — fully modern and upgraded", with "Full migration now" selected. This lifts Phase 0 **for code work only** (mail-send-path and SMTP adaptation may be implemented). Still owner-gated: any paid signup/Workspace purchase, any DNS/MX change, and any external send (owner-controlled addresses only, with approval). Do not treat the gate lift as permission for those. See `REVIEW.md` §4 for the phased plan.
+- Owner decisions, including ones he declines, are recorded in memory MCP and the authoritative doc. Do not re-litigate settled decisions (e.g. Resend/Brevo are retired; no paid service without a fresh decision).
+
+## Hard rules
+
+- **Secrets:** never print or echo passwords, tokens, API keys or key material into chat, logs, command arguments or screenshots. Reference by location/role only. `.env*`, `cli/credentials.json` and `cli/token*.json` are git-ignored and stay that way. Before any commit, re-read each edited file and scan for leaked values.
+- **Repo cleanliness is a standing value:** keep `git status` tidy; do not leave scratch files in the repo. Use `C:\Users\mulch\AppData\Local\Temp\opencode` for temporary output.
+- **Assets:** never delete unused image/video assets. Unused means "not currently wired up"; propose repurposing, not culling.
+- **Docs stay up to code:** code/infra changes land with README, AGENTS.md, API docs and stale-comment updates in the same session — never deferred to later. One authoritative doc per domain; other docs point at it.
+- **External sends:** owner-controlled addresses only, never real customers, and only with explicit approval for anything that sends mail.
+- **Browser verification:** always use the Browse MCP (owner's real Edge profile). Never use the in-app browser tool as a fallback. If Browse is asleep, ask the owner to bring Edge to the front, then retry.
+
+## Working rules
+
+- This is Next.js 16 — read `node_modules/next/dist/docs/` before writing code; heed deprecation notices.
+- `npm test` runs `node --test tests/*.test.mjs` (MIME safety and SMTP secret encryption). Keep it green with `npm run lint` and `npx next build`.
+- `npm run build` runs `npx prisma generate && npx prisma db push && next build`. The local `.env.local` DATABASE_URL is reported unusable by Prisma locally; verify before relying on it, and prefer `npx next build` for local checks.
+- State measurements, not conclusions: report exact file:line evidence and command output; separate what was measured from what was inferred. Never report a doc/summary field as the underlying truth.
+
+## Project agents (`.opencode/agents/`)
+
+Use these via the `subagent` tool:
+
+| Agent | Use for |
+|---|---|
+| `mail-architect` | Gmail API/send path, aliases, SMTP adaptation design (read-only) |
+| `security-auditor` | Auth, authorization, token handling, API route security (read-only) |
+| `ui-designer` | Layout, components, design system and revamp proposals (read-only) |
+| `nextjs-16-guide` | Local Next 16 docs, deprecations, build/lint compatibility (read-only) |
+| `revamp-builder` | Implementing approved changes with lint/build and doc gates |
+
+Keep this file, `CLAUDE.md`, `README.md`, and the `cli/` docs accurate as the project changes.

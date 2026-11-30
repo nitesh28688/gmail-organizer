@@ -7,6 +7,7 @@
     "build": "npx prisma generate && npx prisma db push && next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --test tests/*.test.mjs",
     "postinstall": "npx prisma generate"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "googleapis": "^173.0.0",
     "next": "16.2.9",
     "next-auth": "^4.24.14",
+    "nodemailer": "^7.0.13",
     "prisma": "^6.19.3",
     "react": "19.2.4",
     "react-dom": "19.2.4"

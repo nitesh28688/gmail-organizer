@@ -2,22 +2,32 @@ import NextAuth from "next-auth"
 import GoogleProvider from "next-auth/providers/google"
 import { PrismaAdapter } from "@auth/prisma-adapter"
 import { prisma } from "../../../../lib/prisma"
+
+function publicUrl() {
+  const raw = process.env.APP_URL || process.env.NEXTAUTH_URL;
+  if (raw) {
+    if (/^https?:\/\//.test(raw)) return raw;
+    const scheme = raw.includes("localhost") || raw.startsWith("127.0.0.1") ? "http" : "https";
+    return `${scheme}://${raw.replace(/^\/+/, "")}`;
+  }
+  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
+  return "http://localhost:3000";
+}
+
 function ensureAuthUrl() {
-  if (process.env.NEXTAUTH_URL?.startsWith("http://") || process.env.NEXTAUTH_URL?.startsWith("https://")) {
-    return;
-  }
-
-  if (process.env.VERCEL_URL) {
-    process.env.NEXTAUTH_URL = process.env.VERCEL_URL.startsWith("http")
-      ? process.env.VERCEL_URL
-      : `https://${process.env.VERCEL_URL}`;
-    return;
-  }
-
-  process.env.NEXTAUTH_URL = "http://localhost:3000";
+  process.env.NEXTAUTH_URL = publicUrl();
 }
 
 ensureAuthUrl();
+
+const allowlist = (value) =>
+  (value || "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+
+const allowedEmails = allowlist(process.env.ALLOWED_EMAILS);
+const allowedDomains = allowlist(process.env.ALLOWED_EMAIL_DOMAINS);
 
 export const authOptions = {
   adapter: PrismaAdapter(prisma),
@@ -25,24 +35,39 @@ export const authOptions = {
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      allowDangerousEmailAccountLinking: true,
+      // Account linking by email alone lets another Google identity inherit
+      // a user's linked mailboxes. Fail closed instead.
+      allowDangerousEmailAccountLinking: false,
       authorization: {
         params: {
           prompt: "consent",
           access_type: "offline",
           response_type: "code",
-          scope: "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.settings.basic https://www.googleapis.com/auth/gmail.settings.sharing"
+          // sendAs scopes are only needed by the CLI setup scripts. The web
+          // app reads/writes the Alias table and can drop them after migration.
+          scope: process.env.GMAIL_SENDAS_SCOPES === "false"
+            ? "openid email profile https://www.googleapis.com/auth/gmail.modify"
+            : "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.settings.basic https://www.googleapis.com/auth/gmail.settings.sharing",
         }
       }
     }),
   ],
   pages: {
     signIn: '/',
-    error: '/auth/error', // Custom error page
+    error: '/auth/error',
   },
   callbacks: {
+    async signIn({ user }) {
+      const email = user?.email?.toLowerCase();
+      if (!email) return false;
+      // With no allowlist configured, sign-in remains open (backwards
+      // compatible). Set ALLOWED_EMAILS / ALLOWED_EMAIL_DOMAINS to restrict.
+      if (allowedEmails.length === 0 && allowedDomains.length === 0) return true;
+      return allowedEmails.includes(email) ||
+        allowedDomains.some((domain) => email.endsWith(`@${domain}`));
+    },
     async session({ session, user }) {
-      if (session.user) {
+      if (session.user && user) {
         session.user.id = user.id;
       }
       return session;

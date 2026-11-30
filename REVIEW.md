@@ -1,0 +1,137 @@
+# Linear Mail — full project review (2026-11-30)
+
+Point-in-time review of `gmail-organizer-web` at commit `3356e78` plus the uncommitted agent/docs setup. Method: four parallel read-only agents (mail path, security, UI/design, Next.js 16/build), plus direct measurement of the local environment. No secrets were read or printed. Findings are grouped by severity; "measured" means a command was run or a file was read at the cited line.
+
+The authoritative mail decision document is `C:\Users\mulch\Downloads\Projects\GMAIL-SEND-AS-2027-MIGRATION-PLAN.md`. This review is evidence for the revamp, not a second source of mail policy.
+
+### Implementation status (updated in the same sessions as the code)
+
+- **Phase A (security/correctness) — implemented:** dangerous account linking removed and optional sign-in allowlist added; `prisma/dev.db` untracked and `*.db` ignored; Prisma query logging removed; cron auth fail-closed with constant-time compare and client poll removed; Pub/Sub webhook secret verified; unsubscribe SSRF blocked; raw error messages sanitised; alias API arity/ownership fixed; `res.ok` checks, unread cache key, AI component key and scheduled-timezone fixes applied.
+- **Phase B (mail path) — implemented:** `Alias` is now the source of truth with `GMAIL_HOSTED`/`SMTP` types and an encrypted `SmtpCredential` model; shared RFC-compliant MIME builder; server-side `resolveIdentity()` — no caller-supplied From; `sendViaSmtp()` with nodemailer and bounded retries; cron atomic claim; alias/schedule/draft/send routes carry `aliasId`; composer and settings updated; 7 unit tests added (`npm test`).
+- **Phase C (design system/UI) — in progress** by the `revamp-builder` agent; see `DESIGN.md` when present.
+- **Phase D (deploy/live verification) — pending.** Requires the exact deploy target and owner-controlled test addresses.
+- Measured gates after Phase A+B: `npm test` 7/7 pass; `npm run lint` 0 errors / 9 warnings; `npx next build` passes (49 pages, 47 dynamic routes).
+
+---
+
+## 0. Build / runtime baseline (measured)
+
+- `npx next build` → **passed**: Next 16.2.9 (Turbopack), compiled in 61s, 48 static pages, 45 dynamic routes, zero errors/warnings.
+- `npm run lint` → **exit 0**, 9 warnings (5 × `no-img-element`, 4 × `react-hooks/exhaustive-deps`), 0 errors.
+- `npx next start` with no env → HTTP 500 on `/`, `/inbox`, `/api/auth/*`; `/api/health` 503. Cause: missing `NEXTAUTH_SECRET` (`MissingSecretError`) and unusable local `DATABASE_URL` — **not** a Next 16 incompatibility.
+- With throwaway dummy `NEXTAUTH_SECRET`/`NEXTAUTH_URL`/Google placeholders: `/` 200, `/inbox` 307, `/auth/error` 200, `/api/auth/providers` 200, `/api/gmail/ping` 401, `/privacy` 200, no server errors.
+- `DATABASE_URL` is present in `.env` but its scheme is **not** `postgresql://`; `npm run build` therefore fails at `prisma db push` before Next runs.
+- Installed: next 16.2.9, react/react-dom 19.2.4, next-auth 4.24.14 (declares `next ^16`, `react ^19` peer support), prisma 6.19.3, node v24.15.0.
+- Local Next 16 docs: no applicable breakage (no sync request APIs, no middleware, no `next/image`, no PPR/cache flags). `themeColor` correctly lives in `viewport`. Remote font `@import` is a non-blocking deviation from `next/font`.
+
+**Conclusion:** the framework stack is healthy; the failures are configuration and application-level.
+
+---
+
+## 1. Critical findings
+
+### C1 — Live-looking Google OAuth tokens are committed in `prisma/dev.db`
+`prisma/dev.db` is tracked (`git ls-files --error-unmatch` succeeded), 114,688 bytes, PostgreSQL-incompatible with the configured datasource. ASCII scan found exactly one `ya29.` access-token-shaped run (length 254), one `1//0...` refresh-token-shaped run, and the strings `access_token`/`refresh_token`. `.gitignore` has no `*.db` rule. Values were **not** read, decoded, or printed. Treat as compromised. Owner rule on record: credentials in git must be removed from history with `git filter-repo` (rotation is the owner's call).
+
+### C2 — Dangerous Google account linking
+`app/api/auth/[...nextauth]/route.js:28` sets `allowDangerousEmailAccountLinking: true`. Installed next-auth (`core/lib/callback-handler.js:152-159`) links a new Google account to an existing `User` solely on matching `email`; `providers/google.js:20-26` does not map `email_verified`. An attacker able to authenticate with a matching email is attached to the victim's `userId` and gains all their linked accounts/data.
+
+### C3 — Caller-supplied `From` flows raw into MIME
+`app/api/gmail/send/route.js:14,26` forwards the request body; `lib/gmail.js:460,475,499` writes `from` verbatim into raw MIME. `to`/`cc`/`bcc`/`subject`/`from` are concatenated with `\n` and never escape CR/LF → header injection. The duplicate builder at `app/api/gmail/draft/route.js:6-45` has the same flaw. Today Gmail's send-as verification is the only guard; an SMTP path removes even that.
+
+### C4 — Alias model the migration plan relies on is unused and broken
+`prisma/schema.prisma:91-98` defines `Alias`, but repo-wide grep found **zero** `prisma.alias` calls — the composer's From list actually comes from live Gmail `sendAs.list` (`lib/gmail.js:541-545`, `app/api/gmail/alias/route.js:24-36`, `ComposeModal.js:113-119,230-237`). `app/api/gmail/alias/route.js:16` calls `addSendAsAlias(session.user.id, name, email)` against a four-arg function (`lib/gmail.js:523`), so `accountId=name`, `name=email`, `sendAsEmail=undefined` — every add-alias request is broken and unverified aliases are offered in the composer. The plan's claim (`GMAIL-SEND-AS-2027-MIGRATION-PLAN.md:97`) that the dropdown comes from the `Alias` model is false in code and has been corrected in that document.
+
+### C5 — Scheduled sends bypass validation and can double-send
+`app/api/cron/route.js:32` calls `sendEmail` directly, bypassing the send route's validation and tracking pixel. Status is written unconditionally (`cron:38-48`): a send that succeeds but whose status write fails is re-sent the next day (daily cron, `vercel.json:2-6`, `take:20`). `datetime-local` input (`ComposeModal.js:344`) has no timezone; `new Date()` at `schedule/route.js:26` interprets it in UTC → 5h30m late for IST users.
+
+---
+
+## 2. High findings
+
+### H1 — `/api/cron` is fail-open, and unused by the client
+`cron/route.js:9` allows any request when `NODE_ENV !== 'development'`, and compares against the literal `Bearer undefined` when `CRON_SECRET` is unset (measured absent from both env files). Anyone can trigger global sends and watch renewals. `InboxClient.js:79-84` polls `/api/cron` every 60s **without** auth — guaranteed 401 in production, global cron on every page view in development.
+
+### H2 — `/api/gmail/push` webhook is unauthenticated
+`push/route.js:4-35` decodes attacker-supplied base64 JSON and runs `prisma.account.updateMany` over all accounts by `gmailAddress` (`:24-30`), with no JWT/OIDC/shared-secret check; errors return 200 (`:38-39`).
+
+### H3 — SSRF in unsubscribe
+`gmail/unsubscribe/route.js:11,23-31` server-fetches an arbitrary client `url` (POST then GET), with no host/IP allowlist, redirect control, or timeout. `fetch` does not throw on 4xx/5xx, so the GET fallback rarely runs.
+
+### H4 — Secrets can reach logs; raw errors reach clients
+`lib/prisma.js:8` enables `log: ["query"]` in all environments — bound parameters (including tokens) can be logged. Full error objects (which retain `config` with `Authorization: Bearer …`) are logged at `send/route.js:45`, `watch/route.js:36`, `alias/route.js:19`, `draft/route.js:73`, `lib/gmail.js:33`, and `error.message` is returned verbatim at `send:46`, `alias:20`, `counts:100`, `draft:74`, `ai/draft:83`.
+
+### H5 — Client shows "sent" and deletes draft on HTTP failure
+`InboxClient.js:127-135,163-171`: `await fetch()` resolves on 500; no `res.ok` check before draft deletion and success toast → silent data loss.
+
+### H6 — Incomplete/inconsistent theming and broken contrast
+`app/privacy/page.js:7` hardcodes `#111827` text on `#080808` background → **1.13:1** (AA needs 4.5:1). `.btn-primary` gradient ends at `#818cf8` → white text **2.98:1** (`globals.css:60,75`). `.lm-editor a` **3.00:1** (`globals.css:134`). Run Audit green **3.11:1**, red chips **3.76:1**, accent **4.48:1**. No `color-scheme`, no OS preference, toggle only in the inbox sidebar. Hardcoded dark/white surfaces at `InboxClient.js:786,1266-1281`, `AIAssistant.js:95-100`.
+
+### H7 — Accessibility is absent
+Measured **0 `aria-*` and 0 explicit `role=` attributes** across all frontend JS. No dialog semantics/focus trap/Escape for compose and onboarding; icon-only buttons without names; labels without `htmlFor`; quick actions at `opacity:0` until hover (invisible on touch, unreachable by keyboard); no `:focus-visible` rule; no `prefers-reduced-motion`.
+
+### H8 — Cache/fetch bugs show stale or empty mail
+`InboxClient.js:332` omits `filterUnread` from `isBasicQuery` while `:423-425` refetches on it, poisoning the cache key. `invalidateCache()` is missing from quick trash, mark read/unread, restore/delete, move, snooze and important paths. `fetchInbox()` never checks `res.ok` (`:346-360`) → a failed request renders "Inbox is empty". AI output leaks between emails (`AIAssistant.js:6-9`, no `key` at `InboxClient.js:1317-1327`).
+
+### H9 — Broken PWA icons and responsive holes
+`public/icon-192x192.png` and `icon-512x512.png` are **0 bytes** but are the only icons in `manifest.json:9-19` (linked from `app/layout.js:11`). Settings page has a fixed 280px sidebar and 48px padding with no media query (`settings/page.js:13-25`) → ~32px content at 360px viewport. `CmdKPalette.js:83` hardcodes 500px. Desktop sidebar width is content-driven because `.mobile-drawer` is only sized inside the mobile media query (`SidebarClient.js:211-221`, `globals.css:170-182`).
+
+### H10 — Token handling is fragile
+`lib/gmail.js:13-15` throws on null `access_token` even with a refresh token; refresh persistence via the `tokens` event (`:22-35`) has no locking and swallows DB failures (`:32-34`); no proactive expiry or no-refresh-token handling.
+
+---
+
+## 3. Medium / low (condensed)
+
+- MIME uses LF, `7bit` with UTF-8, unencoded subjects, unescaped attachment filenames (`lib/gmail.js:466-502`); `Math.random()` boundaries and tracking IDs.
+- No retry/backoff/quota handling on any Gmail or SMTP call (`lib/gmail.js:510,526,543,559-765`, `cron:43-48`).
+- Sidebar spaces derive from `sendAs.list` (`lib/gmail.js:115-148`) → domain spaces silently vanish in January 2027; not in the plan's work table.
+- Draft encoder omits signature and tracking pixel, so drafts differ from sent mail.
+- Provider scopes request both `gmail.settings.basic` and `gmail.settings.sharing` (`auth route:34`); web app can drop both once send-as is gone, CLI still needs `basic`.
+- No sign-in allowlist (`auth route:43-50`) although the UI claims restricted access.
+- `NEXTAUTH_URL` is mutated at import time (`auth route:5-20`) and the tracking pixel falls back to localhost (`send/route.js:20`).
+- Attachment route reflects unsanitized `mimeType`/`filename` into response headers (`attachment/route.js:14-15,34-37`).
+- AI prompts interpolate raw email/command text (`ai/reply:54`, `ai/draft:34`); in-memory rate limit map (`lib/rateLimit.js`) is per-instance.
+- Unbounded base64 attachments stored in `ScheduledTask.payload` (`ComposeModal.js:142-151`, `schedule:21-28`).
+- CLI writes token files with default permissions (`cli/auth*.js`), uses deprecated OOB redirect in `cli/auth.js:36`; `cli/README.md` references three non-existent scripts.
+- Reply default From is the **incoming sender's** address (`InboxClient.js:1127`) — wrong identity, especially dangerous for SMTP routing.
+- Multiple `PrismaClient` instances (`schedule/route.js:6`, `track/route.js:4`, `test_aliases.js:3`).
+- Raw error messages returned to clients; duplicate `spin`/`.space-link:hover` CSS injected from `SidebarClient.js:354-365`; `app/page.module.css` dead; duplicate favicons and zero-reference Next SVGs; manifest metadata drift ("Gmail Organizer" vs "Linear Mail").
+- `seed.js:7` calls a non-existent `Rule` model.
+
+---
+
+## 4. Revamp plan (owner-approved "full migration now")
+
+Gates that still apply: no paid signup/Workspace purchase without a fresh decision; external mail only to owner-controlled addresses; I will not read, echo or print the Cloudflare token or any credential. DNS/MX is a live routing change and will be presented separately before execution.
+
+### Phase A — Security and correctness (no external side effects)
+1. Remove `prisma/dev.db` from tracking, add `*.db` to `.gitignore`; present the history-rewrite/force-push step to the owner separately (destructive).
+2. Remove `allowDangerousEmailAccountLinking`; add opt-in email/domain sign-in allowlist; fail fast on missing `NEXTAUTH_SECRET`/`NEXTAUTH_URL`.
+3. Fail-closed cron auth with constant-time compare; delete the client cron poll; authenticate the Pub/Sub webhook; block SSRF in unsubscribe; sanitize response and client error messages; remove Prisma query logging.
+4. Fix alias API arity/ownership, header validation, `res.ok` checks, cache invalidation, unread cache key, AI `key`, scheduled timezone/idempotency, reply default From.
+5. Consolidate Prisma client to the singleton; fix dead scripts/docs.
+
+### Phase B — Data model + SMTP send path (migration plan Phase 2)
+6. Make `Alias` the source of truth (`accountId`, `type`, `active`, `verifiedAt`, uniqueness); add encrypted `SmtpCredential` with key reference only. Disable query logging first (Phase A).
+7. Shared MIME builder (CRLF, RFC 2047, safe attachments), `resolveIdentity(userId, accountId, aliasId)` — no client string reaches a header; route `GMAIL_HOSTED` via API, third-party via SMTP; bounded retries; synthetic message IDs for tracking.
+8. Rewrite alias route/UI to carry `aliasId`; sidebar spaces from DB; remove `sendAs.create` from CLI; drop web OAuth send-as scopes.
+9. Add a real test framework; unit-test alias ownership, raw-`from` rejection, routing, MIME encoding, cron claim, timezone; integration only to owner-controlled addresses.
+
+### Phase C — Design system + UI
+10. `app/tokens.css` semantic tokens (surfaces, text, intent, spacing, radius, shadow, z-index, motion), `:focus-visible`, `color-scheme`, reduced-motion; accessible primitives (Button, IconButton, Toggle, Chip, Dialog, Toast, Skeleton, EmptyState).
+11. Fix privacy contrast; generate real PWA icons; align manifest metadata; explicit desktop sidebar width; responsive settings; capped command palette; unified loading states; theme-aware message body.
+12. Replace blocking Google Fonts `@import` with `next/font`; consolidate repeated inline styles into primitives; fix AI state leakage and cache bugs from Phase A.
+
+### Phase D — Verify and deploy
+13. `npm run lint` and `npx next build` (exact output recorded); tests; controlled send to owner address with `From:` header check; then deploy through the owner's configured provider using credentials from their existing environment location, never printed. Verify via live URL and report status codes, no secret values.
+
+---
+
+## 5. Decisions still needed from the owner
+
+1. SMTP provider for third-party aliases (Zoho Mail Free has SMTP but no IMAP; Workspace Base is a paid owner action). Which account+alias pairs use it?
+2. Live account/alias inventory in the deployed instance — cannot be derived locally (local DB URL is unusable); the four CLI scripts are not a proven complete population.
+3. Where the SMTP encryption key lives and who owns rotation (location only, never in chat).
+4. Sent-folder behaviour for SMTP aliases (no Gmail Sent copy vs BCC-self vs IMAP APPEND) and draft storage for those identities.
+5. Confirmation before rewriting git history for C1 and before any MX/DNS change.

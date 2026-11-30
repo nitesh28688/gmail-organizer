@@ -1,41 +1,131 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "../../auth/[...nextauth]/route";
-import { addSendAsAlias } from "../../../../lib/gmail";
+import { syncSendAsAliases } from "../../../../lib/gmail";
+import { prisma } from "../../../../lib/prisma";
 import { NextResponse } from "next/server";
 
-export async function POST(request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+const EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
 
-  try {
-    const { name, email } = await request.json();
-    if (!name || !email) {
-      return NextResponse.json({ error: "Name and email are required" }, { status: 400 });
-    }
+async function ownedAccount(userId, accountId) {
+  return prisma.account.findFirst({
+    where: { id: accountId, userId, provider: "google" },
+    select: { id: true },
+  });
+}
 
-    const result = await addSendAsAlias(session.user.id, name, email);
-    return NextResponse.json({ success: true, result });
-  } catch (error) {
-    console.error("Add Alias Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+function publicAlias(alias) {
+  return {
+    id: alias.id,
+    email: alias.sendAsEmail,
+    displayName: alias.displayName,
+    replyToAddress: alias.replyToAddress,
+    type: alias.type,
+    verificationStatus: alias.verificationStatus,
+    active: alias.active,
+    smtpCredentialId: alias.smtpCredentialId,
+    hasSmtpCredential: Boolean(alias.smtpCredentialId),
+  };
 }
 
 export async function GET(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { searchParams } = new URL(request.url);
-  const accountId = searchParams.get("accountId");
-
+  const accountId = new URL(request.url).searchParams.get("accountId");
   if (!accountId) return NextResponse.json({ error: "accountId is required" }, { status: 400 });
 
   try {
-    const { getSendAsAliases } = require("../../../../lib/gmail");
-    const aliases = await getSendAsAliases(session.user.id, accountId);
-    return NextResponse.json({ aliases });
+    if (!(await ownedAccount(session.user.id, accountId))) {
+      return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    }
+
+    // One-time import from Gmail send-as while the API still exists. Once the
+    // table has rows, it is the source of truth and no Gmail call is needed.
+    const existing = await prisma.alias.count({ where: { userId: session.user.id, accountId } });
+    if (existing === 0 && process.env.GMAIL_SENDAS_SCOPES !== "false") {
+      try {
+        await syncSendAsAliases(session.user.id, accountId);
+      } catch (error) {
+        console.error("Alias seed failed:", error?.message || "unknown error");
+      }
+    }
+
+    const aliases = await prisma.alias.findMany({
+      where: { userId: session.user.id, accountId, active: true },
+      orderBy: { createdAt: "asc" },
+    });
+    return NextResponse.json({ aliases: aliases.map(publicAlias) });
   } catch (error) {
-    console.error("Get Aliases Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Get Aliases Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Failed to load aliases" }, { status: 500 });
+  }
+}
+
+export async function POST(request) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  try {
+    const { accountId, email, displayName, type = "GMAIL_HOSTED", smtpCredentialId = null } = await request.json();
+    if (!accountId || !email || !EMAIL_RE.test(email)) {
+      return NextResponse.json({ error: "A valid accountId and email are required" }, { status: 400 });
+    }
+    if (!["GMAIL_HOSTED", "SMTP"].includes(type)) {
+      return NextResponse.json({ error: "Invalid alias type" }, { status: 400 });
+    }
+    if (!(await ownedAccount(session.user.id, accountId))) {
+      return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    }
+
+    if (smtpCredentialId) {
+      const credential = await prisma.smtpCredential.findFirst({
+        where: { id: smtpCredentialId, userId: session.user.id, ...(accountId ? { accountId } : {}), revokedAt: null },
+        select: { id: true },
+      });
+      if (!credential) return NextResponse.json({ error: "SMTP credential not found" }, { status: 404 });
+    }
+
+    const alias = await prisma.alias.upsert({
+      where: { accountId_sendAsEmail: { accountId, sendAsEmail: email } },
+      create: {
+        userId: session.user.id,
+        accountId,
+        sendAsEmail: email,
+        displayName: displayName || null,
+        replyToAddress: null,
+        type,
+        smtpCredentialId,
+        active: true,
+      },
+      update: {
+        displayName: displayName || null,
+        type,
+        smtpCredentialId,
+        active: true,
+      },
+    });
+    return NextResponse.json({ success: true, alias: publicAlias(alias) });
+  } catch (error) {
+    console.error("Add Alias Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Failed to save alias" }, { status: 500 });
+  }
+}
+
+export async function DELETE(request) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  try {
+    const { aliasId } = await request.json();
+    if (!aliasId) return NextResponse.json({ error: "aliasId is required" }, { status: 400 });
+    const result = await prisma.alias.updateMany({
+      where: { id: aliasId, userId: session.user.id },
+      data: { active: false },
+    });
+    if (result.count === 0) return NextResponse.json({ error: "Alias not found" }, { status: 404 });
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("Delete Alias Error:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Failed to delete alias" }, { status: 500 });
   }
 }
