@@ -34,7 +34,7 @@ Copy this whole file as the first message of the new Linear Mail session. It is 
 - `app/api/gmail/send/route.js` rejects any payload containing `from`, rate-limits 20/min, appends a tracking pixel.
 - SMTP credentials are managed at `app/api/settings/smtp/route.js` (GET/POST/DELETE, owner-checked); secrets are never returned (`publicCredential()`).
 - `app/api/gmail/alias/route.js` carries `aliasId`, imports Gmail send-as aliases once, and supports `type: "SMTP"` + `smtpCredentialId`.
-- Local `SMTP Sent` space reads `GET /api/sent`; Console's own back-in-stock mail is a **different path** (`linear-console/src/lib/mailer.ts`) and does not appear there — that is by design.
+- Local `SMTP Sent` space reads `GET /api/sent`; Console's own back-in-stock mail is a **different path** (`linear-console/src/lib/mailer.ts`) and does not appear there — that is by design. Console has its own custom-`From:` exposure (`mailer.ts:161,164`) and its own `client_integrations` credentials + platform fallback env; see `REVIEW.md` §4F and the migration plan §8. It is a separate repo and needs separate owner approval — do not change it as part of Linear Mail work.
 - DB-backed rate limiting (`lib/rateLimit.js`, `RateLimitCounter`), guarded AI prompts (`app/api/ai/_shared.js`), virtualized list and ⌘K palette are already shipped.
 
 ### Deployment / external state

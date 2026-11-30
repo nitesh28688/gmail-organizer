@@ -40,6 +40,13 @@ the Gmail API; `SMTP` aliases send via an encrypted `SmtpCredential` created
 through owner-only `POST /api/settings/smtp`. No client-supplied From is
 trusted. Scheduled sends resolve the identity at execution time.
 
+The credential still authenticates at `smtp.gmail.com`, so custom `From:` works
+today only while Gmail Send-as verification exists. **Not fully migrated** —
+see `REVIEW.md` §4E for the relay decision proposal (OCI Email Delivery first)
+and §4F for the separate Linear Console SMTP exposure. Mail policy stays in
+the authoritative migration plan; no provider, signup, DNS or send is authorised
+by this note.
+
 ## Dev
 
 ```bash
