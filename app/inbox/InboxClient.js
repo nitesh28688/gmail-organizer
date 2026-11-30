@@ -16,6 +16,7 @@ export default function InboxPage() {
   const activeLabelId = searchParams.get("labelId") || "";
   
   const [emails, setEmails] = useState([]);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeEmail, setActiveEmail] = useState(null);
   const activeEmailRef = useRef(null);
@@ -328,7 +329,7 @@ export default function InboxPage() {
     // Don't disrupt UI state while composing or during undo-send countdown
     if (composeOpenRef.current || pendingSendRef.current) return;
 
-    const isBasicQuery = !searchQuery && !filterTo && !filterFrom && !filterSubject && !filterAttachment;
+    const isBasicQuery = !searchQuery && !filterTo && !filterFrom && !filterSubject && !filterAttachment && !filterUnread;
     const cacheKey = `${space}_${activeAccountId}`;
     if (isBasicQuery && emailCache.has(cacheKey)) {
       setEmails(emailCache.get(cacheKey));
@@ -344,7 +345,9 @@ export default function InboxPage() {
     try {
       const finalQuery = buildQuery();
       const res = await fetch(`/api/gmail/messages?q=${encodeURIComponent(finalQuery)}&accountId=${activeAccountId}`);
+      if (!res.ok) throw new Error(`Inbox request failed (${res.status})`);
       const data = await res.json();
+      setLoadError(false);
       let results = data.emails || [];
       if (searchQuery) results = filterByFuzzySearch(results, searchQuery);
       setEmails(results);
@@ -353,7 +356,9 @@ export default function InboxPage() {
         emailCache.set(cacheKey, data.emails || []);
       }
     } catch (e) {
-      console.error("Failed to load emails", e);
+      console.error("Failed to load emails:", e?.message || "unknown error");
+      setLoadError(true);
+      setEmails([]);
     } finally {
       setLoading(false);
     }
@@ -989,6 +994,12 @@ export default function InboxPage() {
                 </div>
               </div>
             ))}
+          </div>
+        ) : loadError ? (
+          <div role="alert" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 24px', color: 'var(--text-secondary)', gap: '12px' }}>
+            <span style={{ fontSize: '2.5rem' }}>⚠️</span>
+            <p style={{ margin: 0, fontWeight: 600, color: 'var(--text-primary)' }}>Couldn’t load this inbox</p>
+            <button type="button" className="btn-primary" onClick={() => fetchInbox()} style={{ padding: '8px 20px' }}>Retry</button>
           </div>
         ) : emails.length === 0 ? (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 24px', color: 'var(--text-secondary)', gap: '12px' }}>
