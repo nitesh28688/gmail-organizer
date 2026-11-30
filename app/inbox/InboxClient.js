@@ -955,15 +955,20 @@ export default function InboxPage() {
             body: JSON.stringify(result.payload),
           });
           if (!sendRes.ok) throw new Error("Send request failed");
-          // Delete the draft only AFTER a successful send.
+          // Delete the draft only AFTER a successful send. Await it so the
+          // Drafts count refresh below reflects the deletion instead of racing
+          // ahead of it (which left stale draft counts).
           if (result.draftId) {
-            fetch("/api/gmail/draft", {
-              method: "DELETE",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }),
-            })
-              .then((res) => { if (!res.ok) console.error("Draft cleanup failed:", res.status); })
-              .catch((e) => console.error("Draft cleanup failed:", e));
+            try {
+              const draftRes = await fetch("/api/gmail/draft", {
+                method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }),
+              });
+              if (!draftRes.ok) console.error("Draft cleanup failed:", draftRes.status);
+            } catch (e) {
+              console.error("Draft cleanup failed:", e);
+            }
           }
           showToast("Email sent");
           afterMailMutation({ refreshList: true, preserveActive: true });
