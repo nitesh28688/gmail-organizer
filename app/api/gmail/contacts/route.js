@@ -1,29 +1,38 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "../../../api/auth/[...nextauth]/route";
-import { getGmailClient } from "../../../../lib/gmail";
+import { getGmailClient, mapWithConcurrency } from "../../../../lib/gmail";
 import { NextResponse } from "next/server";
+
+const cache = new Map();
+const TTL_MS = 10 * 60 * 1000;
 
 export async function GET(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { searchParams } = new URL(request.url);
-  const accountId = searchParams.get("accountId") || null;
+  const accountId = new URL(request.url).searchParams.get("accountId") || "default";
+  const key = `${session.user.id}:${accountId}`;
+  const cached = cache.get(key);
+  if (cached && Date.now() - cached.at < TTL_MS) {
+    return NextResponse.json({ contacts: cached.contacts });
+  }
 
   try {
-    const gmail = await getGmailClient(session.user.id, accountId);
+    const gmail = await getGmailClient(session.user.id, accountId === "default" ? null : accountId);
 
-    // Fetch recent sent messages to extract contacts
+    // 30 recent sent messages are enough for autocomplete; the old 100 gets
+    // fired concurrently and burned the Gmail per-user quota.
     const res = await gmail.users.messages.list({
       userId: "me",
       q: "in:sent",
-      maxResults: 100,
+      maxResults: 30,
+      fields: "messages(id),nextPageToken",
     });
 
     const messages = res.data.messages || [];
     const contactMap = new Map();
 
-    await Promise.all(messages.map(async (m) => {
+    await mapWithConcurrency(messages, 4, async (m) => {
       try {
         const msg = await gmail.users.messages.get({
           userId: "me",
@@ -32,38 +41,35 @@ export async function GET(request) {
           metadataHeaders: ["To", "From"],
         });
         const headers = msg.data.payload?.headers || [];
-        const getH = (name) => headers.find(h => h.name.toLowerCase() === name.toLowerCase())?.value || "";
+        const getH = (name) => headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
 
-        [getH("To"), getH("From")].forEach(raw => {
+        [getH("To"), getH("From")].forEach((raw) => {
           if (!raw) return;
-          // Handle comma-separated addresses
-          raw.split(",").forEach(part => {
-            part = part.trim();
-            if (!part) return;
-            const match = part.match(/^"?([^"<]+?)"?\s*<([^>]+)>$/);
+          raw.split(",").forEach((part) => {
+            const value = part.trim();
+            if (!value) return;
+            const match = value.match(/^"?([^"<]+?)"?\s*<([^>]+)>$/);
             if (match) {
-              const name = match[1].trim();
               const email = match[2].trim().toLowerCase();
-              if (!contactMap.has(email)) {
-                contactMap.set(email, `${name} <${email}>`);
-              }
-            } else if (part.includes("@")) {
-              const email = part.toLowerCase();
-              if (!contactMap.has(email)) {
-                contactMap.set(email, email);
-              }
+              if (!contactMap.has(email)) contactMap.set(email, `${match[1].trim()} <${email}>`);
+            } else if (value.includes("@")) {
+              const email = value.toLowerCase();
+              if (!contactMap.has(email)) contactMap.set(email, email);
             }
           });
         });
-      } catch {}
-    }));
+      } catch (error) {
+        console.error("Contact metadata failed:", error?.message || "unknown error");
+      }
+    });
 
     const contacts = Array.from(contactMap.values());
-    return NextResponse.json({ contacts }, {
-      headers: { "Cache-Control": "no-store, no-cache, must-revalidate" }
-    });
+    cache.set(key, { contacts, at: Date.now() });
+    if (cache.size > 100) cache.delete(cache.keys().next().value);
+    return NextResponse.json({ contacts });
   } catch (error) {
     console.error("Contacts error:", error?.message || "unknown error");
-    return NextResponse.json({ contacts: [] });
+    // Return stale data if we have it; otherwise an empty list (not an error).
+    return NextResponse.json({ contacts: cached?.contacts || [] });
   }
 }

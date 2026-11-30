@@ -6,27 +6,152 @@ import ComposeModal from "./ComposeModal";
 import AIAssistant from "./AIAssistant";
 import CmdKPalette from "./CmdKPalette";
 import OnboardingModal from "./OnboardingModal";
+import {
+  Archive, Trash2, MailOpen, Star, Refresh, SlidersHorizontal, Keyboard, Menu,
+  Inbox, Check, CheckCheck, ChevronLeft, Maximize2, Minimize2, Paperclip,
+  Reply, Forward, AlertTriangle, ShieldAlert, Important, Clock, Folder,
+  ClipboardList, Image as ImageIcon, FileText, Tag, Mail,
+} from "../../components/Icons.js";
 
-const emailCache = new Map();
+/* ---------------------------------------------------------------- constants */
 
-// Fixed row height makes real windowing of the list safe. Rows are rendered
-// with this exact height; OVERSCAN hides scroll/measurement jitter.
-const ROW_HEIGHT = 92;
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX_ENTRIES = 24;
+const MAX_AUTO_RETRIES = 3;
+const MAX_RETRY_DELAY_MS = 15_000;
+const LABEL_CHIP_LIMIT = 2;
+const ROW_HEIGHT = 72;
 const OVERSCAN = 6;
+
+// key -> { at, emails }. Bounded and expiring: a stale list must never survive
+// a mutation that happened in another tab or via Pub/Sub.
+const emailCache = new Map();
+const spacesCache = new Map();
+const SYSTEM_LABELS = new Set([
+  "INBOX", "UNREAD", "STARRED", "IMPORTANT", "SENT", "DRAFT", "SPAM", "TRASH",
+  "CHAT", "CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS",
+  "CATEGORY_UPDATES", "CATEGORY_FORUMS",
+]);
+
+function cacheGet(key) {
+  const hit = emailCache.get(key);
+  if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
+    emailCache.delete(key);
+    return null;
+  }
+  return hit.emails;
+}
+
+function cacheSet(key, emails) {
+  emailCache.delete(key);
+  emailCache.set(key, { at: Date.now(), emails });
+  while (emailCache.size > CACHE_MAX_ENTRIES) {
+    emailCache.delete(emailCache.keys().next().value);
+  }
+}
+
+function relativeDate(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay = (a, b) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(d, now)) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(d, yesterday)) return "Yesterday";
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
+// Spaces are the authoritative query source. Look through top-level spaces and
+// their subSpaces so domain children (accounts@nanoliss.in, Organizer/* labels)
+// use their own query instead of the Organizer/* fallback.
+function findSpaceQuery(spaces, name) {
+  if (!Array.isArray(spaces) || !name) return null;
+  for (const s of spaces) {
+    if (s?.name === name && s.query) return s.query;
+    const nested = findSpaceQuery(s?.subSpaces, name);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+/* -------------------------------------------------------------- html message */
+
+// Email HTML is rendered in a same-origin-but-scriptless sandbox. The height is
+// re-fitted with a ResizeObserver because remote images often load after `load`.
+function HtmlMessage({ html, messageId }) {
+  const frameRef = useRef(null);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return undefined;
+    let observer = null;
+    let observedBody = null;
+    const fit = () => {
+      try {
+        const doc = frame.contentDocument;
+        const h = Math.max(doc?.documentElement?.scrollHeight || 0, doc?.body?.scrollHeight || 0);
+        const next = `${h + 32}px`;
+        if (frame.style.height !== next) frame.style.height = next;
+        if (doc?.body && doc.body !== observedBody && typeof ResizeObserver !== "undefined") {
+          observer?.disconnect();
+          observer = new ResizeObserver(fit);
+          observer.observe(doc.body);
+          observedBody = doc.body;
+        }
+      } catch {
+        // Cross-origin content: keep the minimum height.
+      }
+    };
+    fit();
+    frame.addEventListener("load", fit);
+    return () => {
+      frame.removeEventListener("load", fit);
+      observer?.disconnect();
+    };
+  }, [html]);
+
+  return (
+    <iframe
+      ref={frameRef}
+      title={`Message ${messageId || "body"}`}
+      sandbox="allow-same-origin"
+      referrerPolicy="no-referrer"
+      srcDoc={`<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #170f00; background-color: #ffffff; padding: 24px; margin: 0; word-wrap: break-word; } a { color: #0b5cad; text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${html}</body></html>`}
+      style={{ width: "100%", height: "0", minHeight: "200px", border: "none", background: "#ffffff", display: "block" }}
+    />
+  );
+}
+
+/* ------------------------------------------------------------------ component */
 
 export default function InboxPage() {
   const searchParams = useSearchParams();
   const space = searchParams.get("space") || "Inbox";
   const activeAccountId = searchParams.get("account") || "";
   const activeLabelId = searchParams.get("labelId") || "";
-  
+  // A future sidebar link can pass ?q=<gmail query>; spaces data is the other
+  // authoritative source. Both are preferred over the hardcoded fallback.
+  const urlSpaceQuery = searchParams.get("q") || "";
+
   const [emails, setEmails] = useState([]);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState(null); // null | { quota, message }
   const [loading, setLoading] = useState(true);
   const [activeEmail, setActiveEmail] = useState(null);
+  const [readerMode, setReaderMode] = useState("pane"); // 'pane' | 'full'
+
   const activeEmailRef = useRef(null);
-  const [loadingBody, setLoadingBody] = useState(false);
-  
+  const readerModeRef = useRef("pane");
+  const emailsRef = useRef([]);
+  const originIndexRef = useRef(-1);
+  const fullReaderRef = useRef(null);
+
   // Undo Send State
   const pendingSendRef = useRef(null);
   const [undoToast, setUndoToast] = useState("");
@@ -38,7 +163,10 @@ export default function InboxPage() {
   const [apiContacts, setApiContacts] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const accountsRef = useRef([]);
-  
+  const [labelColors, setLabelColors] = useState({}); // id -> { name, backgroundColor, textColor }
+  const labelsLoadedForRef = useRef(null);
+  const spacesRef = useRef([]);
+
   // Compose State
   const [composeOpen, setComposeOpen] = useState(false);
   const composeOpenRef = useRef(false);
@@ -47,7 +175,8 @@ export default function InboxPage() {
   const [composeBody, setComposeBody] = useState("");
   const [composeAttachments, setComposeAttachments] = useState([]);
   const [composeDraftId, setComposeDraftId] = useState(null);
-  
+  const [composeAccountId, setComposeAccountId] = useState("");
+
   // Search & Filters State
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
@@ -56,7 +185,8 @@ export default function InboxPage() {
   const [filterSubject, setFilterSubject] = useState("");
   const [filterAttachment, setFilterAttachment] = useState(false);
   const [filterUnread, setFilterUnread] = useState(false);
-  
+  const filterEffectGuardRef = useRef("init"); // 'init' | 'reset' | 'ready'
+
   // Multi-Select State
   const [selectedEmails, setSelectedEmails] = useState([]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -71,21 +201,390 @@ export default function InboxPage() {
   const touchStartX = useRef(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const focusedIndexRef = useRef(-1);
-  useEffect(() => { focusedIndexRef.current = focusedIndex; }, [focusedIndex]);
 
-  // Virtual list: the list pane is the scroll container. We track its viewport
-  // so only the rows near it (plus overscan) are mounted at any time.
+  // Toast State
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+  const retryTimerRef = useRef(null);
+  const retryAttemptRef = useRef(0);
+  const scrollRafRef = useRef(null);
+  const lastPushAtRef = useRef(null);
+
+  // Virtual list: the list pane is the scroll container. Only rows near the
+  // viewport (plus overscan) are mounted; spacers preserve scrollbar height.
   const [listViewport, setListViewport] = useState({ scrollTop: 0, height: 600 });
   const listScrollRef = useRef(null);
   const listWindowRef = useRef(null);
+
+  const fetchInboxRef = useRef(null);
+  const afterMailMutationRef = useRef(null);
+  const handleEmailClickRef = useRef(null);
+  const openThreadParamRef = useRef(null);
+
+  /* -------------------------------------------------------------- small helpers */
+
+  const showToast = (message) => {
+    setToast(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 3000);
+  };
+
   const handleListScroll = (e) => {
     const el = e.currentTarget;
-    setListViewport({ scrollTop: el.scrollTop, height: el.clientHeight || 600 });
+    const scrollTop = el.scrollTop;
+    const height = el.clientHeight || 600;
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      setListViewport((prev) =>
+        prev.scrollTop === scrollTop && prev.height === height ? prev : { scrollTop, height }
+      );
+    });
   };
+
+  const closeReader = () => {
+    const index = originIndexRef.current;
+    setActiveEmail(null);
+    setReaderMode("pane");
+    if (index >= 0) {
+      requestAnimationFrame(() => {
+        listScrollRef.current?.querySelector(`[data-row-index="${index}"]`)?.focus();
+      });
+    }
+  };
+
+  function invalidateCache() {
+    emailCache.delete(`${space}_${activeAccountId}`);
+    // SMTP Sent rows are local, so a send from any space can change them.
+    for (const key of emailCache.keys()) {
+      if (key.startsWith("SMTP Sent_")) emailCache.delete(key);
+    }
+  }
+
+  // THE single post-mutation hook: invalidate, refresh sidebar counts, and
+  // optionally refetch the list. Every mutation path uses this helper.
+  function afterMailMutation({ refreshList = false, preserveActive = false } = {}) {
+    invalidateCache();
+    window.dispatchEvent(new Event("refreshCounts"));
+    if (refreshList) fetchInboxRef.current?.({ preserveActive });
+  }
+
+  const clearRetryTimer = () => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  };
+
+  const scheduleRetry = () => {
+    clearRetryTimer();
+    if (retryAttemptRef.current >= MAX_AUTO_RETRIES) return;
+    const delay = Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** retryAttemptRef.current);
+    retryAttemptRef.current += 1;
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
+      fetchInboxRef.current?.({ preserveActive: true });
+    }, delay);
+  };
+
+  /* ------------------------------------------------------------- data fetching */
+
+  async function loadLabelColors(accountId) {
+    if (!accountId || labelsLoadedForRef.current === accountId) return;
+    labelsLoadedForRef.current = accountId;
+    try {
+      // One request per account — never per row. The same payload fills the
+      // Move-To label menu and the id -> chip colour map.
+      const res = await fetch(`/api/gmail/labels?accountId=${encodeURIComponent(accountId)}`);
+      if (!res.ok) throw new Error(`Labels request failed (${res.status})`);
+      const data = await res.json();
+      const labels = Array.isArray(data.labels) ? data.labels : [];
+      const map = {};
+      for (const label of labels) {
+        if (!label?.id) continue;
+        map[label.id] = {
+          name: label.name || label.id,
+          backgroundColor: label.color?.backgroundColor || "var(--accent-soft)",
+          textColor: label.color?.textColor || "var(--text-primary)",
+        };
+      }
+      setLabelColors(map);
+      setUserLabels(labels);
+    } catch {
+      labelsLoadedForRef.current = null;
+    }
+  }
+
+  const buildQuery = () => {
+    let baseQuery = "";
+    if (urlSpaceQuery) {
+      baseQuery = urlSpaceQuery;
+    } else if (space === "Inbox") {
+      baseQuery = "in:inbox";
+    } else if (space === "All Mail") {
+      baseQuery = "-in:trash";
+    } else if (space === "Starred") {
+      baseQuery = "is:starred";
+    } else if (space === "Drafts") {
+      baseQuery = "in:draft";
+    } else if (space === "Sent") {
+      baseQuery = "in:sent";
+    } else if (space === "Spam") {
+      baseQuery = "in:spam";
+    } else if (space === "Trash") {
+      baseQuery = "in:trash";
+    } else {
+      const fromSpaces = findSpaceQuery(spacesRef.current, space);
+      if (fromSpaces) {
+        baseQuery = fromSpaces;
+      } else if (space.includes("@")) {
+        // Subspace by email address (child of Nanoliss / Linear Ventures).
+        baseQuery = `(to:${space} OR from:${space}) -in:trash -in:draft`;
+      } else if (space === "Services") {
+        baseQuery = "(receipt OR invoice OR order OR service) -in:trash -in:draft";
+      } else if (space === "Finance") {
+        baseQuery = "(bank OR statement OR payment OR finance) -in:trash -in:draft";
+      } else {
+        baseQuery = `label:"Organizer/${space}" -in:trash`;
+      }
+    }
+    let q = baseQuery;
+    if (searchQuery) {
+      const trimmed = searchQuery.trim();
+      q += trimmed.includes(" ") ? ` "${trimmed}"` : ` ${trimmed}`;
+    }
+    if (filterTo) q += ` to:${filterTo}`;
+    if (filterFrom) q += ` from:${filterFrom}`;
+    if (filterSubject) q += ` subject:${filterSubject}`;
+    if (filterAttachment) q += " has:attachment";
+    if (filterUnread) q += " is:unread";
+    return q.trim();
+  };
+
+  async function fetchInbox({ preserveActive = false } = {}) {
+    // Don't disrupt UI state while composing or during the undo-send countdown.
+    if (composeOpenRef.current || pendingSendRef.current) return;
+    clearRetryTimer();
+
+    const isSmtpSent = space === "SMTP Sent";
+    const isBasicQuery = !searchQuery && !filterTo && !filterFrom && !filterSubject && !filterAttachment && !filterUnread;
+    const cacheKey = `${space}_${activeAccountId}`;
+
+    if (isBasicQuery) {
+      const cached = cacheGet(cacheKey);
+      if (cached) {
+        setEmails(cached);
+        setLoadError(null);
+        setLoading(false);
+        if (!preserveActive) {
+          setSelectedEmails([]);
+          setNextPageToken(null);
+          setShowSubscriptions(false);
+          setSubscriptions(null);
+          setFocusedIndex(-1);
+          if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+          setListViewport((prev) => ({ ...prev, scrollTop: 0 }));
+        }
+        return;
+      }
+    }
+
+    setLoading(true);
+    setSelectedEmails([]);
+    setNextPageToken(null);
+    setShowSubscriptions(false);
+    setSubscriptions(null);
+    if (!preserveActive) {
+      // A normal refresh resets the reading pane; ping/count refreshes do not.
+      setActiveEmail(null);
+      setFocusedIndex(-1);
+      if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+      setListViewport((prev) => ({ ...prev, scrollTop: 0 }));
+    }
+
+    try {
+      let url;
+      if (isSmtpSent) {
+        let sentAccountId = activeAccountId;
+        if (!sentAccountId || sentAccountId === "unified") {
+          const known = (accountsRef.current || []).filter((a) => a?.id && a.id !== "unified");
+          sentAccountId = known[0]?.id || "";
+          if (!sentAccountId) {
+            const accountsRes = await fetch("/api/gmail/accounts");
+            if (!accountsRes.ok) throw new Error("Accounts request failed");
+            const accountData = await accountsRes.json();
+            const first = (accountData.accounts || []).find((a) => a?.id && a.id !== "unified");
+            if (first) {
+              sentAccountId = first.id;
+              accountsRef.current = accountData.accounts;
+              setAccounts(accountData.accounts);
+            }
+          }
+        }
+        url = `/api/sent?accountId=${encodeURIComponent(sentAccountId)}`;
+      } else {
+        url = `/api/gmail/messages?q=${encodeURIComponent(buildQuery())}&accountId=${encodeURIComponent(activeAccountId)}`;
+      }
+      const res = await fetch(url);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const quota = res.status === 429 || res.status === 503 || /quota/i.test(data?.error || "");
+        const error = new Error(
+          quota ? "Gmail quota exceeded" : `Inbox request failed (${res.status})`
+        );
+        error.quota = quota;
+        throw error;
+      }
+      let results = data.emails || [];
+      if (searchQuery && !isSmtpSent) results = filterByFuzzySearch(results, searchQuery);
+      setEmails(results);
+      setNextPageToken(isSmtpSent ? null : data.nextPageToken || null);
+      if (isBasicQuery) cacheSet(cacheKey, data.emails || []);
+      retryAttemptRef.current = 0;
+      setLoadError(null);
+    } catch (e) {
+      console.error("Failed to load emails:", e?.message || "unknown error");
+      // Keep the previous list visible; a banner reports the failure.
+      setLoadError({
+        quota: !!e.quota,
+        message: e.quota
+          ? "Gmail's quota is exhausted. We'll retry with backoff — your existing messages are still shown."
+          : "We couldn't refresh this inbox. Your existing messages are still shown.",
+      });
+      scheduleRetry();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  fetchInboxRef.current = fetchInbox;
+  afterMailMutationRef.current = afterMailMutation;
+
+  const fetchMore = async () => {
+    if (!nextPageToken || loadingMore || space === "SMTP Sent") return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/gmail/messages?q=${encodeURIComponent(buildQuery())}&accountId=${encodeURIComponent(activeAccountId)}&pageToken=${encodeURIComponent(nextPageToken)}`
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(`Load more failed (${res.status})`);
+      setEmails((prev) => {
+        let newEmails = data.emails || [];
+        if (searchQuery) newEmails = filterByFuzzySearch(newEmails, searchQuery);
+        const combined = [...prev, ...newEmails];
+        combined.sort((a, b) => b.internalDate - a.internalDate);
+        return combined;
+      });
+      setNextPageToken(data.nextPageToken || null);
+    } catch (e) {
+      console.error("Failed to load more emails", e);
+      showToast("Couldn't load more messages");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  /* -------------------------------------------------------------- open a thread */
+
+  async function handleEmailClick(email, index = -1) {
+    setThreadSearch("");
+    const rowIndex = index >= 0 ? index : emailsRef.current.findIndex((e) => e.id === email.id);
+    originIndexRef.current = rowIndex;
+    if (rowIndex >= 0) setFocusedIndex(rowIndex);
+
+    // Locally stored SMTP sends are not Gmail threads; render the stored body.
+    if (email.isLocalSent) {
+      setActiveEmail({
+        ...email,
+        isLoading: false,
+        threadMessages: [{
+          id: email.id, from: email.from, to: email.to, subject: email.subject,
+          text: email.snippet || "", date: email.date, accountId: email.accountId,
+        }],
+      });
+      return;
+    }
+
+    setActiveEmail({ ...email, isLoading: true, threadMessages: [] });
+    try {
+      const res = await fetch(`/api/gmail/thread?threadId=${encodeURIComponent(email.threadId)}&accountId=${encodeURIComponent(email.accountId)}`);
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || `Thread request failed (${res.status})`);
+      const threadMessages = data.messages || [];
+      setActiveEmail({ ...email, threadMessages, isLoading: false });
+
+      if (email.isUnread) {
+        setEmails((prev) => prev.map((m) => (m.id === email.id ? { ...m, isUnread: false } : m)));
+        try {
+          const readRes = await fetch("/api/gmail/markRead", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
+          });
+          if (!readRes.ok) throw new Error("Mark read failed");
+          afterMailMutation();
+        } catch (e) {
+          console.error("markRead failed", e);
+        }
+      }
+    } catch (e) {
+      console.error(e);
+      showToast("Error loading thread");
+      closeReader();
+    }
+  }
+
+  handleEmailClickRef.current = handleEmailClick;
+
+  async function openThreadParam(threadId) {
+    const found = emailsRef.current.find((e) => e.threadId === threadId || e.id === threadId);
+    if (found) {
+      handleEmailClickRef.current?.(found);
+      return;
+    }
+    // CmdK can find a thread outside the current basic query. Build a minimal
+    // reader state directly from the thread endpoint in that case.
+    try {
+      const res = await fetch(`/api/gmail/thread?threadId=${encodeURIComponent(threadId)}&accountId=${encodeURIComponent(activeAccountId)}`);
+      const data = await res.json();
+      if (!res.ok || data.error) return;
+      const first = data.messages?.[0];
+      if (!first) return;
+      originIndexRef.current = -1;
+      setActiveEmail({
+        id: first.id,
+        threadId,
+        accountId: activeAccountId,
+        subject: first.subject || "(No subject)",
+        from: first.from || "",
+        to: first.to || "",
+        date: first.date,
+        labelIds: [],
+        isUnread: false,
+        isLoading: false,
+        threadMessages: data.messages || [],
+      });
+    } catch {
+      // A stale ?thread= link should not break the inbox.
+    }
+  }
+
+  openThreadParamRef.current = openThreadParam;
+
+  /* ------------------------------------------------------------------ effects */
+
+  useEffect(() => { activeEmailRef.current = activeEmail; }, [activeEmail]);
+  useEffect(() => { readerModeRef.current = readerMode; }, [readerMode]);
+  useEffect(() => { emailsRef.current = emails; }, [emails]);
+  useEffect(() => { accountsRef.current = accounts; }, [accounts]);
+  useEffect(() => { composeOpenRef.current = composeOpen; }, [composeOpen]);
+  useEffect(() => { focusedIndexRef.current = focusedIndex; }, [focusedIndex]);
+
   useEffect(() => {
     const el = listScrollRef.current;
     if (!el) return undefined;
-    const measure = () => setListViewport(prev => ({ ...prev, height: el.clientHeight || 600 }));
+    const measure = () => setListViewport((prev) => ({ ...prev, height: el.clientHeight || 600 }));
     measure();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
@@ -107,7 +606,6 @@ export default function InboxPage() {
     else if (rowTop + ROW_HEIGHT > viewBottom) scroller.scrollTop = rowTop + ROW_HEIGHT - scroller.clientHeight + 8;
   }, [focusedIndex, emails.length]);
 
-  // Clamp the keyboard cursor when the list shrinks (archive, trash, new query).
   useEffect(() => {
     if (focusedIndexRef.current >= emails.length) {
       const next = Math.max(-1, emails.length - 1);
@@ -116,93 +614,272 @@ export default function InboxPage() {
     }
   }, [emails.length]);
 
-  // Toast State
-  const [toast, setToast] = useState(null);
+  useEffect(() => {
+    if (readerMode === "full") fullReaderRef.current?.focus();
+  }, [readerMode]);
 
-  const showToast = (message) => {
-    setToast(message);
-    setTimeout(() => setToast(null), 3000);
-  };
+  // ONE mount / account-change fetch. The unread-filter effect below skips the
+  // initial render and the reset caused here, so there is no second fetch.
+  useEffect(() => {
+    let cancelled = false;
+    // Only the authoritative spaces lookup is time-boxed; contacts/accounts
+    // must not be cancelled if spaces is slow.
+    const spacesController = new AbortController();
+    const timeout = setTimeout(() => spacesController.abort(), 1500);
 
-  const lastPushAtRef = useRef(null);
+    // Resetting the unread filter on a space/account change must not fire a
+    // second fetch: the filter effect consumes the 'reset' guard set here.
+    if (filterUnread) filterEffectGuardRef.current = "reset";
+    queueMicrotask(() => {
+      setSearchQuery("");
+      setFilterTo("");
+      setFilterFrom("");
+      setFilterSubject("");
+      setFilterAttachment(false);
+      setFilterUnread(false);
+    });
+    retryAttemptRef.current = 0;
 
-  // Scheduled sends and watch renewals run only through the authenticated
-  // Vercel cron (vercel.json). Client polling was removed: it had no auth
-  // header and triggered global cron on every page view in development.
+    const getJson = async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      return res.json();
+    };
 
-  // Keep refs in sync with state
-  useEffect(() => { composeOpenRef.current = composeOpen; }, [composeOpen]);
-  useEffect(() => { activeEmailRef.current = activeEmail; }, [activeEmail]);
-  useEffect(() => { accountsRef.current = accounts; }, [accounts]);
+    // Start auxiliary requests now so they overlap the (time-boxed) spaces
+    // lookup instead of adding latency to it.
+    const auxiliary = Promise.allSettled([
+      getJson(`/api/gmail/contacts?accountId=${encodeURIComponent(activeAccountId)}`),
+      getJson("/api/gmail/accounts"),
+      Promise.resolve().then(() => loadLabelColors(activeAccountId)),
+    ]);
 
-  // Ping for new emails via Pub/Sub webhook state (20s to conserve Gmail quota)
+    (async () => {
+      const cached = spacesCache.get(activeAccountId);
+      if (cached && Date.now() - cached.at < 5 * 60_000) {
+        spacesRef.current = cached.spaces;
+      } else {
+        try {
+          const res = await fetch(`/api/gmail/spaces?accountId=${encodeURIComponent(activeAccountId)}`, { signal: spacesController.signal });
+          if (!res.ok) throw new Error(`Spaces request failed (${res.status})`);
+          const data = await res.json();
+          if (Array.isArray(data.spaces)) {
+            spacesRef.current = data.spaces;
+            spacesCache.set(activeAccountId, { at: Date.now(), spaces: data.spaces });
+          }
+        } catch {
+          // Fall back to the built-in queries; subspaces still work by pattern.
+        }
+      }
+
+      const [contactsResult, accountsResult] = await auxiliary;
+      if (cancelled) return;
+
+      if (contactsResult.status === "fulfilled" && contactsResult.value?.contacts) {
+        setApiContacts(contactsResult.value.contacts);
+      }
+      if (accountsResult.status === "fulfilled" && Array.isArray(accountsResult.value?.accounts)) {
+        const list = accountsResult.value.accounts;
+        accountsRef.current = list;
+        setAccounts(list);
+        // Register once per account per browser session; doing this for every
+        // account on every fetch exhausts Gmail's per-user API quota.
+        if (process.env.NEXT_PUBLIC_PUBSUB_ENABLED !== "false" && activeAccountId && activeAccountId !== "unified") {
+          let watched = [];
+          try { watched = JSON.parse(sessionStorage.getItem("lmWatchedAccounts") || "[]"); } catch { /* ignore */ }
+          if (!watched.includes(activeAccountId)) {
+            watched.push(activeAccountId);
+            try { sessionStorage.setItem("lmWatchedAccounts", JSON.stringify(watched)); } catch { /* ignore */ }
+            fetch("/api/gmail/watch", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ accountId: activeAccountId }),
+            })
+              .then((res) => { if (!res.ok) console.error("Watch registration failed:", res.status); })
+              .catch(() => {});
+          }
+        }
+      }
+
+      // Exactly one inbox fetch per space/account transition.
+      await fetchInboxRef.current?.();
+      if (!cancelled) {
+        const threadParam = searchParams.get("thread");
+        if (threadParam) await openThreadParamRef.current?.(threadParam);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      spacesController.abort();
+    };
+    // searchParams is intentionally read inside: only space/account transitions
+    // should trigger a fetch; ?thread= is an initial-open hint, not a filter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [space, activeAccountId]);
+
+  // Real unread-filter transitions refetch; the first render is skipped so this
+  // effect never doubles the single mount/account fetch above.
+  useEffect(() => {
+    const guard = filterEffectGuardRef.current;
+    if (guard !== "ready") {
+      filterEffectGuardRef.current = "ready";
+      return;
+    }
+    setNextPageToken(null);
+    fetchInboxRef.current?.();
+  }, [filterUnread]);
+
+  // Ping for new mail via Pub/Sub state (20s to conserve Gmail quota). Refs keep
+  // the interval free of stale closures.
   useEffect(() => {
     const pingId = setInterval(async () => {
-      // Use refs to avoid stale closures — this interval is created once
-      if (activeEmailRef.current || composeOpenRef.current || pendingSendRef.current) return;
-      
+      if (composeOpenRef.current || pendingSendRef.current) return;
       try {
         const res = await fetch("/api/gmail/ping");
         if (!res.ok) return;
         const data = await res.json();
-        
-        if (data.lastPushAt) {
-          if (lastPushAtRef.current && data.lastPushAt !== lastPushAtRef.current) {
-            // New push notification arrived!
-            fetchInbox();
-          }
+        if (!data.lastPushAt) return;
+        if (lastPushAtRef.current && data.lastPushAt !== lastPushAtRef.current) {
+          lastPushAtRef.current = data.lastPushAt;
+          afterMailMutationRef.current?.({ refreshList: true, preserveActive: true });
+        } else {
           lastPushAtRef.current = data.lastPushAt;
         }
-      } catch (e) {
-        // Ignore network errors quietly
+      } catch {
+        // Ignore network errors quietly.
       }
     }, 20000);
     return () => clearInterval(pingId);
   }, []);
 
+  // Clear every timer we own on unmount.
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+    if (pendingSendRef.current) {
+      clearTimeout(pendingSendRef.current.timerId);
+      clearInterval(pendingSendRef.current.countdownTimerId);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (composeOpenRef.current) return;
+
+      // Escape first, even from a field: full screen exits before a message closes.
+      if (e.key === "Escape" && (readerModeRef.current === "full" || activeEmailRef.current)) {
+        e.preventDefault();
+        if (readerModeRef.current === "full") setReaderMode("pane");
+        else closeReader();
+        return;
+      }
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+      if (e.target.isContentEditable) return;
+      if (e.key === "f" && activeEmailRef.current) {
+        e.preventDefault();
+        setReaderMode((m) => (m === "full" ? "pane" : "full"));
+        return;
+      }
+      if (readerModeRef.current === "full") return;
+
+      const fi = focusedIndexRef.current;
+      if (e.key === "j" && !activeEmailRef.current) {
+        e.preventDefault();
+        setFocusedIndex((i) => Math.min(i + 1, emails.length - 1));
+      } else if (e.key === "k" && !activeEmailRef.current) {
+        e.preventDefault();
+        setFocusedIndex((i) => Math.max(i - 1, 0));
+      } else if ((e.key === "Enter" || e.key === "o") && !activeEmailRef.current && fi >= 0 && emails[fi]) {
+        e.preventDefault();
+        handleEmailClick(emails[fi], fi);
+      } else if (e.key === "e") {
+        const target = activeEmailRef.current || (fi >= 0 ? emails[fi] : null);
+        if (target) handleArchiveEmail(target);
+      } else if (e.key === "r" && activeEmailRef.current) {
+        openReply(activeEmailRef.current);
+      } else if (e.key === "c") {
+        openCompose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeEmail, emails]);
+
+  useEffect(() => {
+    window.addEventListener("openCompose", openCompose);
+    return () => window.removeEventListener("openCompose", openCompose);
+  }, []);
+
+  /* -------------------------------------------------------------- compose flow */
+
+  function openCompose() {
+    setComposeTo("");
+    setComposeSubject("");
+    setComposeBody("");
+    setComposeAttachments([]);
+    setComposeDraftId(null);
+    setComposeAccountId(activeAccountId);
+    setComposeOpen(true);
+  }
+
+  // Recipient stays the incoming sender; the From identity comes from the
+  // account owning the active mailbox, never from the sender's address.
+  function openReply(email, body = "") {
+    const lastMsg = email.threadMessages?.[email.threadMessages.length - 1] || email;
+    const to = lastMsg.from?.match(/<(.*?)>/)?.[1] || lastMsg.from || "";
+    setComposeTo(to);
+    setComposeSubject(email.subject?.startsWith("Re:") ? email.subject : `Re: ${email.subject || ""}`);
+    setComposeBody(body);
+    setComposeAttachments([]);
+    setComposeDraftId(null);
+    setComposeAccountId(email.accountId || activeAccountId);
+    setComposeOpen(true);
+  }
+
   const handleComposeClose = async (result) => {
     setComposeOpen(false);
     setComposeDraftId(null);
     if (!result) {
-      // Discard or close — refresh counts and invalidate cache so draft count updates
-      invalidateCache();
-      window.dispatchEvent(new Event("refreshCounts"));
+      // Discard or close — counts and the drafts cache must both update.
+      afterMailMutation({ refreshList: space === "Drafts", preserveActive: true });
       return;
     }
-    
+
     if (result.type === "SCHEDULE") {
       try {
         const scheduleRes = await fetch("/api/gmail/schedule", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ executeAt: result.executeAt, ...result.payload })
+          body: JSON.stringify({ executeAt: result.executeAt, ...result.payload }),
         });
         if (!scheduleRes.ok) throw new Error("Schedule request failed");
         if (result.draftId) {
-          await fetch("/api/gmail/draft", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }) });
+          const draftRes = await fetch("/api/gmail/draft", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }),
+          });
+          if (!draftRes.ok) throw new Error("Draft cleanup failed");
         }
-        showToast("Email scheduled successfully! 🕒");
-        invalidateCache();
-        window.dispatchEvent(new Event("refreshCounts"));
-        setTimeout(() => fetchInbox(), 1000);
+        showToast("Email scheduled");
+        afterMailMutation({ refreshList: true, preserveActive: true });
       } catch (e) {
         showToast("Error scheduling email");
       }
     } else if (result.type === "SEND_NOW") {
-      setActiveEmail(null);
-      invalidateCache();
-      if (space === "Drafts" || space === "Sent") fetchInbox();
+      if (space === "Drafts") closeReader();
+      afterMailMutation({ refreshList: space === "Drafts" || space === "Sent", preserveActive: true });
 
       let seconds = 20;
       setUndoToast(`Sending in ${seconds}s...`);
-      
+
       const countdownTimerId = setInterval(() => {
         seconds -= 1;
-        if (seconds > 0) {
-          setUndoToast(`Sending in ${seconds}s...`);
-        } else {
-          setUndoToast("");
-        }
+        setUndoToast(seconds > 0 ? `Sending in ${seconds}s...` : "");
       }, 1000);
 
       const timerId = setTimeout(async () => {
@@ -212,17 +889,21 @@ export default function InboxPage() {
           const sendRes = await fetch("/api/gmail/send", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(result.payload)
+            body: JSON.stringify(result.payload),
           });
           if (!sendRes.ok) throw new Error("Send request failed");
-          // Delete draft only AFTER successful send
+          // Delete the draft only AFTER a successful send.
           if (result.draftId) {
-            fetch("/api/gmail/draft", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }) }).catch(e => console.error("Draft cleanup failed:", e));
+            fetch("/api/gmail/draft", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ draftId: result.draftId, accountId: result.payload.accountId }),
+            })
+              .then((res) => { if (!res.ok) console.error("Draft cleanup failed:", res.status); })
+              .catch((e) => console.error("Draft cleanup failed:", e));
           }
-          showToast("Email Sent Successfully! 🚀");
-          invalidateCache();
-          window.dispatchEvent(new Event("refreshCounts"));
-          fetchInbox();
+          showToast("Email sent");
+          afterMailMutation({ refreshList: true, preserveActive: true });
         } catch (e) {
           showToast("Failed to send email");
         }
@@ -234,24 +915,25 @@ export default function InboxPage() {
   };
 
   const handleUndo = () => {
-    if (pendingSendRef.current) {
-      clearTimeout(pendingSendRef.current.timerId);
-      clearInterval(pendingSendRef.current.countdownTimerId);
-      
-      setComposeTo(pendingSendRef.current.payload.to);
-      setComposeSubject(pendingSendRef.current.payload.subject);
-      setComposeBody(pendingSendRef.current.payload.body);
-      setComposeAttachments(pendingSendRef.current.payload.attachments);
-      setComposeDraftId(pendingSendRef.current.draftId);
-      setComposeOpen(true);
-      
-      pendingSendRef.current = null;
-      setUndoToast("");
-      showToast("Send undone.");
-    }
+    const pending = pendingSendRef.current;
+    if (!pending) return;
+    clearTimeout(pending.timerId);
+    clearInterval(pending.countdownTimerId);
+    setComposeTo(pending.payload.to);
+    setComposeSubject(pending.payload.subject);
+    setComposeBody(pending.payload.body);
+    setComposeAttachments(pending.payload.attachments || []);
+    setComposeDraftId(pending.draftId);
+    setComposeAccountId(pending.payload.accountId || activeAccountId);
+    setComposeOpen(true);
+    pendingSendRef.current = null;
+    setUndoToast("");
+    showToast("Send undone.");
   };
 
-  const handleSnooze = async (email, time) => {
+  /* --------------------------------------------------------------- mutations */
+
+  async function handleSnooze(email, time) {
     let executeAt = new Date();
     if (time === "LATER_TODAY") {
       executeAt.setHours(18, 0, 0, 0);
@@ -263,405 +945,222 @@ export default function InboxPage() {
       executeAt.setDate(executeAt.getDate() + 7);
       executeAt.setHours(8, 0, 0, 0);
     }
-
     try {
-      await fetch("/api/gmail/schedule", {
+      const scheduleRes = await fetch("/api/gmail/schedule", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "SNOOZE", executeAt: executeAt.toISOString(), accountId: email.accountId, messageId: email.id })
+        body: JSON.stringify({ type: "SNOOZE", executeAt: executeAt.toISOString(), accountId: email.accountId, messageId: email.id }),
       });
-      await fetch("/api/gmail/archive", {
+      if (!scheduleRes.ok) throw new Error("Snooze schedule failed");
+      const archiveRes = await fetch("/api/gmail/archive", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] })
+        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
       });
-      showToast("Email snoozed 💤");
+      if (!archiveRes.ok) throw new Error("Snooze archive failed");
+      showToast("Email snoozed");
       setSnoozeMenuOpen(false);
-      setActiveEmail(null);
-      fetchInbox();
+      closeReader();
+      afterMailMutation({ refreshList: true });
     } catch (e) {
       showToast("Error snoozing email");
     }
-  };
+  }
 
-  const fetchLabels = async () => {
+  async function handleMove(labelId) {
     try {
-      const res = await fetch(`/api/gmail/labels?accountId=${activeAccountId}`);
-      const data = await res.json();
-      if (data.labels) setUserLabels(data.labels);
-    } catch(e) { console.error("Failed to fetch labels", e); }
-  };
-
-  const handleEmailClick = async (email) => {
-    setThreadSearch("");
-    // Locally stored SMTP sends are not Gmail threads; render the stored body
-    // directly instead of asking the Gmail thread endpoint for a synthetic id.
-    if (email.isLocalSent) {
-      setFocusedIndex(emails.findIndex(e => e.id === email.id));
-      setActiveEmail({
-        ...email,
-        isLoading: false,
-        threadMessages: [{
-          id: email.id,
-          from: email.from,
-          to: email.to,
-          subject: email.subject,
-          text: email.snippet || "",
-          date: email.date,
-          accountId: email.accountId,
-        }],
-      });
-      return;
-    }
-    setActiveEmail({ ...email, isLoading: true, threadMessages: [] });
-    try {
-      const res = await fetch(`/api/gmail/thread?threadId=${email.threadId}&accountId=${email.accountId}`);
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      
-      const threadMessages = data.messages || [];
-      setActiveEmail({ ...email, threadMessages, isLoading: false });
-      
-      if (email.isUnread) {
-        setEmails(prev => prev.map(m => m.id === email.id ? { ...m, isUnread: false } : m));
-        fetch("/api/gmail/markRead", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] })
-        }).then(() => window.dispatchEvent(new Event("refreshCounts")))
-          .catch(e => console.error("markRead failed", e));
-      }
-    } catch (e) {
-      console.error(e);
-      showToast("Error loading thread");
-      setActiveEmail(null);
-    }
-  };
-
-  const handleMove = async (labelId) => {
-    try {
-      await fetch("/api/gmail/move", {
+      const res = await fetch("/api/gmail/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [{ id: activeEmail.id, accountId: activeEmail.accountId }], labelId })
+        body: JSON.stringify({ messages: [{ id: activeEmail.id, accountId: activeEmail.accountId }], labelId }),
       });
-      showToast("Email moved successfully 📦");
+      if (!res.ok) throw new Error("Move failed");
+      showToast("Email moved");
       setMoveMenuOpen(false);
-      setActiveEmail(null);
-      fetchInbox();
-    } catch(e) { showToast("Error moving email"); }
-  };
+      closeReader();
+      afterMailMutation({ refreshList: true });
+    } catch (e) {
+      showToast("Error moving email");
+    }
+  }
 
   const handleCreateLabel = async (e) => {
     e.preventDefault();
     if (!newLabelName) return;
     setCreatingLabel(true);
     try {
-      const res = await fetch("/api/gmail/labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accountId: activeAccountId, name: newLabelName }) });
+      const res = await fetch("/api/gmail/labels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: activeAccountId, name: newLabelName }),
+      });
       const data = await res.json();
-      if (data.label) handleMove(data.label.id);
-    } catch(e) { showToast("Error creating label"); }
-    finally { setCreatingLabel(false); setNewLabelName(""); }
-  };
-
-  const buildQuery = () => {
-    let baseQuery = "";
-    if (space === "Inbox") baseQuery = "in:inbox";
-    else if (space === "All Mail") baseQuery = "-in:trash";
-    else if (space === "Starred") baseQuery = "is:starred";
-    else if (space === "Drafts") baseQuery = "in:draft";
-    else if (space === "Sent") baseQuery = "in:sent";
-    else if (space === "Spam") baseQuery = "in:spam";
-    else if (space === "Trash") baseQuery = "in:trash";
-    else if (space === "Linear Ventures") baseQuery = "(to:linearventures.in OR from:linearventures.in) -in:trash -in:draft";
-    else if (space === "Nanoliss") baseQuery = "(to:nanoliss.in OR from:nanoliss.in OR to:nanoliss.com OR from:nanoliss.com) -in:trash -in:draft";
-    else if (space === "Services") baseQuery = "(receipt OR invoice OR order OR service) -in:trash -in:draft";
-    else if (space === "Finance") baseQuery = "(bank OR statement OR payment OR finance) -in:trash -in:draft";
-    else if (space === "Categories") baseQuery = "in:inbox"; // fallback, shouldn't be clicked
-    else baseQuery = `label:"Organizer/${space}" -in:trash`;
-    let q = baseQuery;
-    if (searchQuery) {
-      // Wrap multi-word search in quotes for exact phrase, single word as-is for substring match
-      const trimmed = searchQuery.trim();
-      const needsQuotes = trimmed.includes(" ");
-      q += needsQuotes ? ` "${trimmed}"` : ` ${trimmed}`;
-    }
-    if (filterTo) q += ` to:${filterTo}`;
-    if (filterFrom) q += ` from:${filterFrom}`;
-    if (filterSubject) q += ` subject:${filterSubject}`;
-    if (filterAttachment) q += ` has:attachment`;
-    if (filterUnread) q += ` is:unread`;
-    return q.trim();
-  };
-
-  async function fetchInbox() {
-    // Don't disrupt UI state while composing or during undo-send countdown
-    if (composeOpenRef.current || pendingSendRef.current) return;
-
-    const isSmtpSent = space === "SMTP Sent";
-    const isBasicQuery = !searchQuery && !filterTo && !filterFrom && !filterSubject && !filterAttachment && !filterUnread;
-    const cacheKey = `${space}_${activeAccountId}`;
-    if (isBasicQuery && emailCache.has(cacheKey)) {
-      setEmails(emailCache.get(cacheKey));
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-    setActiveEmail(null);
-    setSelectedEmails([]);
-    setNextPageToken(null);
-    setShowSubscriptions(false);
-    setSubscriptions(null);
-    setFocusedIndex(-1);
-    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
-    setListViewport(prev => ({ ...prev, scrollTop: 0 }));
-    try {
-      let url;
-      if (isSmtpSent) {
-        // SMTP Sent is local-only: a single account and no Gmail query string.
-        let sentAccountId = activeAccountId;
-        if (!sentAccountId || sentAccountId === "unified") {
-          const known = (accountsRef.current || []).filter(a => a?.id && a.id !== "unified");
-          sentAccountId = known[0]?.id || "";
-          if (!sentAccountId) {
-            const accountsRes = await fetch("/api/gmail/accounts");
-            if (accountsRes.ok) {
-              const accountData = await accountsRes.json();
-              const first = (accountData.accounts || []).find(a => a?.id && a.id !== "unified");
-              if (first) {
-                sentAccountId = first.id;
-                accountsRef.current = accountData.accounts;
-                setAccounts(accountData.accounts);
-              }
-            }
-          }
-        }
-        url = `/api/sent?accountId=${encodeURIComponent(sentAccountId)}`;
-      } else {
-        url = `/api/gmail/messages?q=${encodeURIComponent(buildQuery())}&accountId=${activeAccountId}`;
-      }
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Inbox request failed (${res.status})`);
-      const data = await res.json();
-      setLoadError(false);
-      let results = data.emails || [];
-      if (searchQuery && !isSmtpSent) results = filterByFuzzySearch(results, searchQuery);
-      setEmails(results);
-      setNextPageToken(isSmtpSent ? null : (data.nextPageToken || null));
-      if (isBasicQuery) {
-        emailCache.set(cacheKey, data.emails || []);
-      }
+      if (!res.ok || !data.label) throw new Error("Create label failed");
+      setUserLabels((prev) => [...prev, data.label]);
+      await handleMove(data.label.id);
     } catch (e) {
-      console.error("Failed to load emails:", e?.message || "unknown error");
-      setLoadError(true);
-      setEmails([]);
+      showToast("Error creating label");
     } finally {
-      setLoading(false);
+      setCreatingLabel(false);
+      setNewLabelName("");
+    }
+  };
+
+  async function handleArchiveEmail(email) {
+    try {
+      const res = await fetch("/api/gmail/archive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
+      });
+      if (!res.ok) throw new Error("Archive failed");
+      showToast("Archived");
+      const prev = emailsRef.current;
+      const idx = prev.findIndex((m) => m.id === email.id);
+      const filtered = prev.filter((m) => m.id !== email.id);
+      setEmails(filtered);
+      if (activeEmailRef.current?.id === email.id) {
+        if (filtered.length > 0) {
+          const nextIdx = Math.min(idx, filtered.length - 1);
+          handleEmailClick(filtered[nextIdx], nextIdx);
+        } else {
+          closeReader();
+        }
+      }
+      afterMailMutation();
+    } catch {
+      showToast("Error archiving");
     }
   }
 
-  const fetchMore = async () => {
-    if (!nextPageToken || loadingMore || space === "SMTP Sent") return;
-    setLoadingMore(true);
+  async function handleSpamEmail(email) {
     try {
-      const finalQuery = buildQuery();
-      const res = await fetch(`/api/gmail/messages?q=${encodeURIComponent(finalQuery)}&accountId=${activeAccountId}&pageToken=${nextPageToken}`);
-      const data = await res.json();
-      setEmails(prev => {
-        let newEmails = data.emails || [];
-        if (searchQuery) newEmails = filterByFuzzySearch(newEmails, searchQuery);
-        const combined = [...prev, ...newEmails];
-        combined.sort((a, b) => b.internalDate - a.internalDate);
-        return combined;
+      const res = await fetch("/api/gmail/spam", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
       });
-      setNextPageToken(data.nextPageToken || null);
-    } catch (e) {
-      console.error("Failed to load more emails", e);
-    } finally {
-      setLoadingMore(false);
+      if (!res.ok) throw new Error("Spam failed");
+      showToast("Marked as spam");
+      setEmails((prev) => prev.filter((m) => m.id !== email.id));
+      if (activeEmailRef.current?.id === email.id) closeReader();
+      afterMailMutation({ refreshList: true });
+    } catch {
+      showToast("Error marking spam");
     }
-  };
+  }
 
-  const invalidateCache = () => {
-    emailCache.delete(`${space}_${activeAccountId}`);
-    // SMTP Sent rows are local, so a send from any space can change them.
-    for (const key of emailCache.keys()) {
-      if (key.startsWith("SMTP Sent_")) emailCache.delete(key);
+  async function handleToggleImportant(email) {
+    const action = email.isImportant ? "UNMARK" : "MARK";
+    setEmails((prev) => prev.map((m) => (m.id === email.id ? { ...m, isImportant: !m.isImportant } : m)));
+    if (activeEmailRef.current?.id === email.id) {
+      setActiveEmail((prev) => (prev ? { ...prev, isImportant: !prev.isImportant } : prev));
     }
-  };
+    try {
+      const res = await fetch("/api/gmail/important", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, messages: [{ id: email.id, accountId: email.accountId }] }),
+      });
+      if (!res.ok) throw new Error("Important failed");
+      afterMailMutation();
+    } catch {
+      setEmails((prev) => prev.map((m) => (m.id === email.id ? { ...m, isImportant: email.isImportant } : m)));
+      showToast("Error toggling importance");
+    }
+  }
 
-  // Re-fetch when space or account changes
-  useEffect(() => {
-    setTimeout(() => {
-      setSearchQuery("");
-      setFilterTo("");
-      setFilterFrom("");
-      setFilterSubject("");
-      setFilterAttachment(false);
-      setFilterUnread(false);
-      fetchInbox();
-    }, 0);
-    
-    fetch(`/api/gmail/contacts?accountId=${activeAccountId}`).then(r => r.json()).then(d => {
-      if (d.contacts) setApiContacts(d.contacts);
-    }).catch(e => console.error(e));
-
-    fetch("/api/gmail/accounts").then(r => r.json()).then(d => {
-      if (d.accounts) {
-        accountsRef.current = d.accounts;
-        setAccounts(d.accounts);
-        // Watch renewal is a daily cron job. Register once per account per
-        // browser session for the active account only — doing this for every
-        // account on every fetch exhausts Gmail's per-user API quota.
-        if (process.env.NEXT_PUBLIC_PUBSUB_ENABLED !== 'false' && activeAccountId && activeAccountId !== 'unified') {
-          let watched = [];
-          try { watched = JSON.parse(sessionStorage.getItem("lmWatchedAccounts") || "[]"); } catch {}
-          if (!watched.includes(activeAccountId)) {
-            watched.push(activeAccountId);
-            try { sessionStorage.setItem("lmWatchedAccounts", JSON.stringify(watched)); } catch {}
-            fetch("/api/gmail/watch", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ accountId: activeAccountId })
-            }).catch(() => {});
-          }
-        }
+  async function handleToggleStar(email) {
+    const action = email.isStarred ? "UNSTAR" : "STAR";
+    setEmails((prev) => prev.map((m) => (m.id === email.id ? { ...m, isStarred: !m.isStarred } : m)));
+    if (activeEmailRef.current?.id === email.id) {
+      setActiveEmail((prev) => (prev ? { ...prev, isStarred: !prev.isStarred } : prev));
+    }
+    try {
+      const res = await fetch("/api/gmail/star", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, messages: [{ id: email.id, accountId: email.accountId }] }),
+      });
+      if (!res.ok) throw new Error("Star failed");
+      afterMailMutation();
+    } catch {
+      setEmails((prev) => prev.map((m) => (m.id === email.id ? { ...m, isStarred: email.isStarred } : m)));
+      if (activeEmailRef.current?.id === email.id) {
+        setActiveEmail((prev) => (prev ? { ...prev, isStarred: email.isStarred } : prev));
       }
-    }).catch(e => console.error(e));
-  }, [space, activeAccountId]);
-
-  // Immediate fetch when unread toggle changes
-  useEffect(() => {
-    fetchInbox();
-  }, [filterUnread]);
-
-  // Fuzzy search: score how well an email matches a query
-  const fuzzyScore = (text, query) => {
-    if (!text || !query) return text ? 0 : -1;
-    text = text.toLowerCase();
-    query = query.toLowerCase();
-
-    if (text.includes(query)) return 100; // Exact substring match
-
-    let score = 0;
-    let queryIdx = 0;
-    for (let i = 0; i < text.length && queryIdx < query.length; i++) {
-      if (text[i] === query[queryIdx]) {
-        score += 10;
-        queryIdx++;
-      }
+      showToast("Error starring email");
     }
-    return queryIdx === query.length ? score : -1;
-  };
+  }
 
-  const filterByFuzzySearch = (emailsList, query) => {
-    if (!query.trim()) return emailsList;
-
-    const tokens = query.toLowerCase().split(/\s+/);
-    return emailsList.filter(email => {
-      const text = `${email.subject} ${email.from} ${email.to} ${email.preview}`.toLowerCase();
-      return tokens.every(token => text.includes(token));
-    }).sort((a, b) => {
-      const scoreA = tokens.reduce((sum, token) => sum + fuzzyScore(`${a.subject} ${a.from}`, token), 0);
-      const scoreB = tokens.reduce((sum, token) => sum + fuzzyScore(`${b.subject} ${b.from}`, token), 0);
-      return scoreB - scoreA;
-    });
-  };
-
-  const handleSearch = (e) => {
-    e.preventDefault();
-    setNextPageToken(null);
-    fetchInbox();
-  };
-
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      // Skip shortcuts when typing in any form field or rich text editor
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
-      if (e.target.isContentEditable) return;
-      if (e.ctrlKey || e.metaKey) return;
-      // Skip all single-key shortcuts while compose modal is open
-      if (composeOpenRef.current) return;
-      const fi = focusedIndexRef.current;
-
-      if (e.key === 'j' && !activeEmail) {
-        e.preventDefault();
-        setFocusedIndex(i => Math.min(i + 1, emails.length - 1));
-      } else if (e.key === 'k' && !activeEmail) {
-        e.preventDefault();
-        setFocusedIndex(i => Math.max(i - 1, 0));
-      } else if ((e.key === 'Enter' || e.key === 'o') && !activeEmail && fi >= 0 && emails[fi]) {
-        handleEmailClick(emails[fi]);
-      } else if (e.key === 'e') {
-        const target = activeEmail || (fi >= 0 ? emails[fi] : null);
-        if (target) handleArchiveEmail(target);
-      } else if (e.key === 'r' && activeEmail) {
-        setComposeTo(activeEmail.from);
-        setComposeSubject(`Re: ${activeEmail.subject}`);
-        setComposeBody("");
-        setComposeDraftId(null);
-        setComposeOpen(true);
-      } else if (e.key === 'c') {
-        setComposeTo("");
-        setComposeSubject("");
-        setComposeBody("");
-        setComposeDraftId(null);
-        setComposeOpen(true);
-      } else if (e.key === 'Escape' && activeEmail) {
-        setActiveEmail(null);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeEmail, emails]);
-
-  useEffect(() => {
-    const openCompose = () => {
-      setComposeTo("");
-      setComposeSubject("");
-      setComposeBody("");
-      setComposeDraftId(null);
-      setComposeOpen(true);
-    };
-    window.addEventListener("openCompose", openCompose);
-    return () => window.removeEventListener("openCompose", openCompose);
-  }, []);
-
-  const toggleSelect = (e, id) => {
-    e.stopPropagation();
-    if (selectedEmails.includes(id)) {
-      setSelectedEmails(prev => prev.filter(emailId => emailId !== id));
-    } else {
-      setSelectedEmails(prev => [...prev, id]);
+  async function handleMarkUnreadSingle(email) {
+    try {
+      const res = await fetch("/api/gmail/markUnread", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
+      });
+      if (!res.ok) throw new Error("Mark unread failed");
+      setEmails((prev) => prev.map((m) => (m.id === email.id ? { ...m, isUnread: true } : m)));
+      if (activeEmailRef.current?.id === email.id) closeReader();
+      showToast("Marked as unread");
+      afterMailMutation();
+    } catch {
+      showToast("Error marking as unread");
     }
-  };
+  }
 
-  const toggleSelectAll = (e) => {
-    e.stopPropagation();
-    if (selectedEmails.length === emails.length && emails.length > 0) {
-      setSelectedEmails([]);
-    } else {
-      setSelectedEmails(emails.map(e => e.id));
+  async function handleQuickTrash(email) {
+    try {
+      const res = await fetch("/api/gmail/trash", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
+      });
+      if (!res.ok) throw new Error("Trash failed");
+      setEmails((prev) => prev.filter((m) => m.id !== email.id));
+      if (activeEmailRef.current?.id === email.id) closeReader();
+      showToast("Moved to Trash");
+      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
+    } catch {
+      showToast("Error moving to Trash");
     }
-  };
+  }
+
+  async function handleDeleteEmail(email) {
+    try {
+      const res = await fetch("/api/gmail/trash", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
+      });
+      if (!res.ok) throw new Error("Delete failed");
+      showToast("Thread deleted");
+      closeReader();
+      afterMailMutation({ refreshList: true });
+    } catch {
+      showToast("Error deleting thread");
+    }
+  }
+
+  const messagesFor = (list, ids) =>
+    list.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, accountId: e.accountId }));
 
   const handleMarkReadSelected = async () => {
-    if (selectedEmails.length === 0) return;
+    if (!selectedEmails.length) return;
     setIsDeleting(true);
     try {
-      const messages = emails.filter(e => selectedEmails.includes(e.id)).map(e => ({ id: e.id, accountId: e.accountId }));
       const res = await fetch("/api/gmail/markRead", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages })
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
       });
       if (!res.ok) throw new Error("Mark read failed");
-      
-      showToast(`${selectedEmails.length} messages marked as read ✅`);
-      setEmails(prev => prev.map(e => selectedEmails.includes(e.id) ? { ...e, isUnread: false } : e));
+      showToast(`${selectedEmails.length} messages marked as read`);
+      setEmails((prev) => prev.map((e) => (selectedEmails.includes(e.id) ? { ...e, isUnread: false } : e)));
       setSelectedEmails([]);
-      window.dispatchEvent(new Event("refreshCounts"));
-    } catch (e) {
+      afterMailMutation();
+    } catch {
       showToast("Error marking messages as read");
     } finally {
       setIsDeleting(false);
@@ -669,22 +1168,20 @@ export default function InboxPage() {
   };
 
   const handleMarkUnreadSelected = async () => {
-    if (selectedEmails.length === 0) return;
+    if (!selectedEmails.length) return;
     setIsDeleting(true);
     try {
-      const messages = emails.filter(e => selectedEmails.includes(e.id)).map(e => ({ id: e.id, accountId: e.accountId }));
       const res = await fetch("/api/gmail/markUnread", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages })
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
       });
       if (!res.ok) throw new Error("Mark unread failed");
-      
-      showToast(`${selectedEmails.length} messages marked as unread ✉️`);
-      setEmails(prev => prev.map(e => selectedEmails.includes(e.id) ? { ...e, isUnread: true } : e));
+      showToast(`${selectedEmails.length} messages marked as unread`);
+      setEmails((prev) => prev.map((e) => (selectedEmails.includes(e.id) ? { ...e, isUnread: true } : e)));
       setSelectedEmails([]);
-      window.dispatchEvent(new Event("refreshCounts"));
-    } catch (e) {
+      afterMailMutation();
+    } catch {
       showToast("Error marking messages as unread");
     } finally {
       setIsDeleting(false);
@@ -692,22 +1189,20 @@ export default function InboxPage() {
   };
 
   const handleDeleteSelected = async () => {
-    if (selectedEmails.length === 0) return;
+    if (!selectedEmails.length) return;
     setIsDeleting(true);
     try {
-      const messages = emails.filter(e => selectedEmails.includes(e.id)).map(e => ({ id: e.id, accountId: e.accountId }));
       const res = await fetch("/api/gmail/trash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages })
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
       });
       if (!res.ok) throw new Error("Delete failed");
-      
-      showToast(`${selectedEmails.length} messages moved to Trash 🗑️`);
-      if (selectedEmails.includes(activeEmail?.id)) setActiveEmail(null);
+      showToast(`${selectedEmails.length} messages moved to Trash`);
+      if (selectedEmails.includes(activeEmail?.id)) closeReader();
       setSelectedEmails([]);
-      fetchInbox(); // Refresh list
-    } catch (e) {
+      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
+    } catch {
       showToast("Error deleting messages");
     } finally {
       setIsDeleting(false);
@@ -715,22 +1210,19 @@ export default function InboxPage() {
   };
 
   const handleRestoreSelected = async () => {
-    if (selectedEmails.length === 0) return;
+    if (!selectedEmails.length) return;
     setIsDeleting(true);
     try {
-      const messages = emails.filter(e => selectedEmails.includes(e.id)).map(e => ({ id: e.id, accountId: e.accountId }));
       const res = await fetch("/api/gmail/untrash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages })
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
       });
       if (!res.ok) throw new Error("Restore failed");
-      
-      showToast(`${selectedEmails.length} messages Restored ♻️`);
-      if (selectedEmails.includes(activeEmail?.id)) setActiveEmail(null);
+      showToast(`${selectedEmails.length} messages restored`);
       setSelectedEmails([]);
-      fetchInbox(); // Refresh list
-    } catch (e) {
+      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
+    } catch {
       showToast("Error restoring messages");
     } finally {
       setIsDeleting(false);
@@ -738,102 +1230,40 @@ export default function InboxPage() {
   };
 
   const handlePermanentDelete = async () => {
-    if (selectedEmails.length === 0) return;
+    if (!selectedEmails.length) return;
     setIsDeleting(true);
     try {
-      const messages = emails.filter(e => selectedEmails.includes(e.id)).map(e => ({ id: e.id, accountId: e.accountId }));
       const res = await fetch("/api/gmail/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages })
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
       });
       if (!res.ok) throw new Error("Delete failed");
-      
-      showToast(`${selectedEmails.length} messages permanently deleted 🔥`);
-      if (selectedEmails.includes(activeEmail?.id)) setActiveEmail(null);
+      showToast(`${selectedEmails.length} messages permanently deleted`);
+      if (selectedEmails.includes(activeEmail?.id)) closeReader();
       setSelectedEmails([]);
-      fetchInbox(); // Refresh list
-    } catch (e) {
+      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
+    } catch {
       showToast("Error deleting messages");
     } finally {
       setIsDeleting(false);
     }
   };
 
-  async function handleArchiveEmail(email) {
-    try {
-      await fetch("/api/gmail/archive", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] })
-      });
-      showToast("Archived 📦");
-      invalidateCache();
-      setEmails(prev => {
-        const filtered = prev.filter(m => m.id !== email.id);
-        if (activeEmail?.id === email.id && filtered.length > 0) {
-          const idx = prev.findIndex(m => m.id === email.id);
-          const nextIdx = idx < filtered.length ? idx : Math.max(0, filtered.length - 1);
-          setActiveEmail(filtered[nextIdx]);
-        } else if (activeEmail?.id === email.id) {
-          setActiveEmail(null);
-        }
-        return filtered;
-      });
-      window.dispatchEvent(new Event("refreshCounts"));
-    } catch { showToast("Error archiving"); }
-  }
-
-  const handleSpamEmail = async (email) => {
-    try {
-      await fetch("/api/gmail/spam", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] })
-      });
-      showToast("Marked as spam");
-      invalidateCache();
-      setEmails(prev => {
-        const filtered = prev.filter(m => m.id !== email.id);
-        if (activeEmail?.id === email.id && filtered.length > 0) {
-          const idx = prev.findIndex(m => m.id === email.id);
-          const nextIdx = idx < filtered.length ? idx : Math.max(0, filtered.length - 1);
-          setActiveEmail(filtered[nextIdx]);
-        } else if (activeEmail?.id === email.id) {
-          setActiveEmail(null);
-        }
-        return filtered;
-      });
-    } catch { showToast("Error marking spam"); }
-  };
-
-  const handleToggleImportant = async (email) => {
-    const action = email.isImportant ? "UNMARK" : "MARK";
-    setEmails(prev => prev.map(m => m.id === email.id ? { ...m, isImportant: !m.isImportant } : m));
-    if (activeEmail?.id === email.id) setActiveEmail(prev => ({ ...prev, isImportant: !prev.isImportant }));
-    try {
-      await fetch("/api/gmail/important", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, messages: [{ id: email.id, accountId: email.accountId }] })
-      });
-    } catch { showToast("Error toggling important"); }
-  };
-
   const handleArchiveSelected = async () => {
-    if (selectedEmails.length === 0) return;
+    if (!selectedEmails.length) return;
     setIsDeleting(true);
     try {
-      const messages = emails.filter(e => selectedEmails.includes(e.id)).map(e => ({ id: e.id, accountId: e.accountId }));
       const res = await fetch("/api/gmail/archive", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages })
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
       });
       if (!res.ok) throw new Error("Archive failed");
-      showToast(`${selectedEmails.length} messages archived 📦`);
-      if (selectedEmails.includes(activeEmail?.id)) setActiveEmail(null);
+      showToast(`${selectedEmails.length} messages archived`);
       setSelectedEmails([]);
-      invalidateCache();
-      fetchInbox();
-    } catch (e) {
+      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
+    } catch {
       showToast("Error archiving messages");
     } finally {
       setIsDeleting(false);
@@ -845,15 +1275,19 @@ export default function InboxPage() {
     if (!window.confirm(`Move ALL emails in "${space}" to Trash? You can recover them from Trash within 30 days.`)) return;
     setDeletingAll(true);
     try {
-      await fetch("/api/gmail/deleteByLabel", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ labelId: activeLabelId, accountId: activeAccountId })
+      const res = await fetch("/api/gmail/deleteByLabel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ labelId: activeLabelId, accountId: activeAccountId }),
       });
-      showToast(`All emails in ${space} deleted`);
-      invalidateCache();
-      fetchInbox();
-    } catch { showToast("Error deleting emails"); }
-    finally { setDeletingAll(false); }
+      if (!res.ok) throw new Error("Delete by label failed");
+      showToast(`All emails in ${space} moved to Trash`);
+      afterMailMutation({ refreshList: true });
+    } catch {
+      showToast("Error deleting emails");
+    } finally {
+      setDeletingAll(false);
+    }
   };
 
   const loadSubscriptions = async () => {
@@ -861,12 +1295,69 @@ export default function InboxPage() {
     if (subscriptions !== null) return;
     setLoadingSubscriptions(true);
     try {
-      const res = await fetch(`/api/gmail/subscriptions?accountId=${activeAccountId}`);
+      const res = await fetch(`/api/gmail/subscriptions?accountId=${encodeURIComponent(activeAccountId)}`);
+      if (!res.ok) throw new Error("Subscriptions failed");
       const data = await res.json();
       setSubscriptions(data.subscriptions || []);
-    } catch { setSubscriptions([]); }
-    finally { setLoadingSubscriptions(false); }
+    } catch {
+      setSubscriptions([]);
+    } finally {
+      setLoadingSubscriptions(false);
+    }
   };
+
+  /* ------------------------------------------------------- search / selection */
+
+  const fuzzyScore = (text, query) => {
+    if (!text || !query) return text ? 0 : -1;
+    text = text.toLowerCase();
+    query = query.toLowerCase();
+    if (text.includes(query)) return 100;
+    let score = 0;
+    let queryIdx = 0;
+    for (let i = 0; i < text.length && queryIdx < query.length; i++) {
+      if (text[i] === query[queryIdx]) {
+        score += 10;
+        queryIdx++;
+      }
+    }
+    return queryIdx === query.length ? score : -1;
+  };
+
+  const filterByFuzzySearch = (list, query) => {
+    if (!query.trim()) return list;
+    const tokens = query.toLowerCase().split(/\s+/);
+    return list
+      .filter((email) => {
+        const text = `${email.subject} ${email.from} ${email.to} ${email.preview}`.toLowerCase();
+        return tokens.every((token) => text.includes(token));
+      })
+      .sort((a, b) => {
+        const scoreA = tokens.reduce((sum, token) => sum + fuzzyScore(`${a.subject} ${a.from}`, token), 0);
+        const scoreB = tokens.reduce((sum, token) => sum + fuzzyScore(`${b.subject} ${b.from}`, token), 0);
+        return scoreB - scoreA;
+      });
+  };
+
+  const handleSearch = (e) => {
+    e.preventDefault();
+    setNextPageToken(null);
+    fetchInbox();
+  };
+
+  const toggleSelect = (e, id) => {
+    e.stopPropagation();
+    setSelectedEmails((prev) =>
+      prev.includes(id) ? prev.filter((emailId) => emailId !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAll = (e) => {
+    e.stopPropagation();
+    setSelectedEmails(allSelected ? [] : emails.map((email) => email.id));
+  };
+
+  /* -------------------------------------------------------------- render state */
 
   const isSentSpace = space === "Sent";
   const isDraftSpace = space === "Drafts";
@@ -874,8 +1365,6 @@ export default function InboxPage() {
   const isTrashSpace = space === "Trash";
   const allSelected = emails.length > 0 && selectedEmails.length === emails.length;
 
-  // Windowed list: mount only the visible slice plus overscan. Spacers keep
-  // the scrollbar height identical to a fully rendered list.
   const startIndex = Math.max(0, Math.floor(listViewport.scrollTop / ROW_HEIGHT) - OVERSCAN);
   const endIndex = Math.min(
     emails.length,
@@ -883,146 +1372,522 @@ export default function InboxPage() {
   );
   const visibleEmails = emails.slice(startIndex, endIndex);
 
-  // Extract contacts from loaded emails for autocomplete
-  const localContacts = Array.from(new Set(emails.map(e => e.from).concat(emails.map(e => e.to)))).filter(Boolean).map(c => {
-    const match = c.match(/(.*?) <(.*?)>/);
-    return match ? match[2] : c;
-  });
+  const localContacts = Array.from(new Set(emails.map((e) => e.from).concat(emails.map((e) => e.to))))
+    .filter(Boolean)
+    .map((c) => c.match(/(.*?) <(.*?)>/)?.[2] || c);
   const contacts = Array.from(new Set([...apiContacts, ...localContacts]));
 
+  const composerUserEmail =
+    accounts.find((a) => a.id === (composeAccountId || activeAccountId))?.email ||
+    accounts.find((a) => a.id === activeAccountId)?.email ||
+    "me";
+
+  const labelChipsFor = (email) =>
+    (email.labelIds || [])
+      .filter((id) => !SYSTEM_LABELS.has(id) && labelColors[id])
+      .slice(0, LABEL_CHIP_LIMIT);
+
+  const renderChip = (id) => {
+    const meta = labelColors[id];
+    return (
+      <span
+        key={id}
+        title={meta.name}
+        className="lm-chip"
+        style={{ backgroundColor: meta.backgroundColor, color: meta.textColor }}
+      >
+        {meta.name}
+      </span>
+    );
+  };
+
+  const hasFilters = searchQuery || filterFrom || filterTo || filterSubject || filterUnread || filterAttachment;
+
+  /* -------------------------------------------------------------- reading pane */
+
+  const activeLabelChips = activeEmail ? labelChipsFor(activeEmail) : [];
+
+  const readerContent = activeEmail?.isLoading ? (
+    <div className="flex-center" style={{ minHeight: "240px", color: "var(--text-secondary)" }}>
+      <div className="spinner" style={{ width: "24px", height: "24px", marginRight: "8px" }} />
+      Loading...
+    </div>
+  ) : activeEmail && space === "Drafts" ? (
+    <ComposeModal
+      userEmail={composerUserEmail}
+      initialDraftId={activeEmail.id}
+      initialTo={activeEmail.to}
+      initialSubject={activeEmail.subject}
+      initialBody={
+        activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1]?.html ||
+        activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1]?.text ||
+        ""
+      }
+      initialAttachments={activeEmail.attachments || []}
+      initialAccountId={activeEmail.accountId || activeAccountId}
+      contacts={contacts}
+      isInline={true}
+      onClose={(result) => {
+        if (result) {
+          handleComposeClose(result);
+          closeReader();
+        } else {
+          closeReader();
+          showToast("Draft saved");
+        }
+      }}
+    />
+  ) : activeEmail ? (
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px", paddingBottom: "32px" }}>
+      {/* Compact header */}
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--text-muted)", fontSize: "0.78rem", flexWrap: "wrap" }}>
+        <span>{space}</span>
+        <span aria-hidden="true">/</span>
+        <span style={{ color: "var(--text-secondary)" }}>Message</span>
+        <button
+          type="button"
+          className="lm-icon-btn"
+          aria-label={readerMode === "full" ? "Exit full screen" : "Enter full screen"}
+          title={readerMode === "full" ? "Exit full screen (F)" : "Full screen (F)"}
+          onClick={() => setReaderMode((m) => (m === "full" ? "pane" : "full"))}
+          style={{ marginLeft: "auto", width: "30px", height: "30px" }}
+        >
+          {readerMode === "full" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+      </div>
+
+      <button
+        type="button"
+        onClick={closeReader}
+        className={readerMode === "full" ? "" : "mobile-only"}
+        aria-label="Back to message list"
+        title="Back to message list (Esc)"
+        style={{
+          alignSelf: "flex-start",
+          display: "flex", alignItems: "center", gap: "8px",
+          background: "var(--glass-bg)", border: "1px solid var(--glass-border)",
+          borderRadius: "var(--radius-md)", padding: "8px 12px",
+          color: "var(--text-primary)", cursor: "pointer", fontSize: "0.85rem",
+        }}
+      >
+        <ChevronLeft size={15} /> Back to {space}
+      </button>
+
+      <div style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
+        <button
+          type="button"
+          className="lm-icon-btn"
+          aria-label={activeEmail.isStarred ? "Remove star" : "Star message"}
+          title={activeEmail.isStarred ? "Remove star" : "Star message"}
+          aria-pressed={!!activeEmail.isStarred}
+          onClick={() => handleToggleStar(activeEmail)}
+          style={{ border: "none", color: activeEmail.isStarred ? "var(--warning)" : "var(--text-secondary)", flexShrink: 0 }}
+        >
+          <Star size={18} filled={!!activeEmail.isStarred} />
+        </button>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <h2 style={{ fontSize: "1.35rem", fontWeight: 600, lineHeight: 1.3, margin: 0, color: "var(--text-primary)" }}>
+            {activeEmail.subject}
+          </h2>
+          <div style={{ color: "var(--text-secondary)", fontSize: "0.85rem", marginTop: "4px" }}>
+            {activeEmail.from} → {activeEmail.to || "(No recipient)"} · {relativeDate(activeEmail.date)}
+          </div>
+          {activeLabelChips.length > 0 && (
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+              {activeLabelChips.map(renderChip)}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Icon-only toolbar on the left, subtle destructive action on the right */}
+      <div
+        className="lm-toolbar"
+        style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px", borderRadius: "var(--radius-lg)", flexWrap: "wrap" }}
+      >
+        <div style={{ position: "relative" }}>
+          <button
+            type="button"
+            className="lm-icon-btn"
+            aria-label="Snooze message"
+            title="Snooze"
+            aria-expanded={snoozeMenuOpen}
+            onClick={() => setSnoozeMenuOpen((v) => !v)}
+          >
+            <Clock size={16} />
+          </button>
+          {snoozeMenuOpen && (
+            <div className="pop-in lm-menu" role="menu">
+              <button type="button" role="menuitem" onClick={() => handleSnooze(activeEmail, "LATER_TODAY")}>Later today (6 PM)</button>
+              <button type="button" role="menuitem" onClick={() => handleSnooze(activeEmail, "TOMORROW")}>Tomorrow (8 AM)</button>
+              <button type="button" role="menuitem" onClick={() => handleSnooze(activeEmail, "NEXT_WEEK")}>Next week (Mon 8 AM)</button>
+            </div>
+          )}
+        </div>
+        <div style={{ position: "relative" }}>
+          <button
+            type="button"
+            className="lm-icon-btn"
+            aria-label="Move to label"
+            title="Move to"
+            aria-expanded={moveMenuOpen}
+            onClick={() => {
+              if (!moveMenuOpen) loadLabelColors(activeEmail.accountId || activeAccountId);
+              setMoveMenuOpen((v) => !v);
+            }}
+          >
+            <Folder size={16} />
+          </button>
+          {moveMenuOpen && (
+            <div className="pop-in lm-menu" role="menu">
+              {userLabels.map((label) => (
+                <button key={label.id} type="button" role="menuitem" onClick={() => handleMove(label.id)}>{label.name}</button>
+              ))}
+              <form onSubmit={handleCreateLabel} style={{ display: "flex", gap: "4px", padding: "8px", borderTop: "1px solid var(--glass-border)" }}>
+                <input
+                  type="text"
+                  aria-label="New label name"
+                  value={newLabelName}
+                  onChange={(e) => setNewLabelName(e.target.value)}
+                  placeholder="New label..."
+                  style={{ flex: 1, minWidth: 0, padding: "4px 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--glass-border)", background: "var(--glass-bg)", color: "var(--text-primary)" }}
+                />
+                <button type="submit" className="lm-icon-btn" aria-label="Create label" title="Create label" disabled={creatingLabel}>
+                  <Check size={15} />
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          className="lm-icon-btn"
+          aria-label={activeEmail.isImportant ? "Remove importance" : "Mark important"}
+          title="Important"
+          aria-pressed={!!activeEmail.isImportant}
+          onClick={() => handleToggleImportant(activeEmail)}
+          style={{ color: activeEmail.isImportant ? "var(--warning)" : undefined }}
+        >
+          <Important size={16} filled={!!activeEmail.isImportant} />
+        </button>
+        <button type="button" className="lm-icon-btn" aria-label="Mark as spam" title="Spam" onClick={() => handleSpamEmail(activeEmail)}>
+          <ShieldAlert size={16} />
+        </button>
+        <button type="button" className="lm-icon-btn" aria-label="Archive message" title="Archive (E)" onClick={() => handleArchiveEmail(activeEmail)}>
+          <Archive size={16} />
+        </button>
+        <button
+          type="button"
+          aria-label="Move message to Trash"
+          title="Delete"
+          onClick={() => handleDeleteEmail(activeEmail)}
+          style={{
+            marginLeft: "auto", background: "transparent", border: "none",
+            color: "var(--danger)", cursor: "pointer", fontSize: "0.82rem", padding: "6px 8px",
+          }}
+        >
+          Delete
+        </button>
+      </div>
+
+      {activeEmail.threadMessages?.some((m) => m.unsubscribeUrl) && (
+        <div style={{ padding: "10px 16px", background: "var(--accent-soft)", border: "1px solid var(--accent-border)", borderRadius: "var(--radius-md)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+          <span style={{ fontSize: "0.88rem", color: "var(--text-secondary)" }}>This is a mailing list email.</span>
+          <a
+            href={activeEmail.threadMessages.find((m) => m.unsubscribeUrl)?.unsubscribeUrl}
+            target="_blank"
+            rel="noreferrer"
+            style={{ fontSize: "0.85rem", color: "var(--accent)", fontWeight: 600, textDecoration: "none" }}
+          >
+            Unsubscribe →
+          </a>
+        </div>
+      )}
+
+      {activeEmail.threadMessages && activeEmail.threadMessages.length > 1 && (
+        <input
+          type="search"
+          aria-label="Search in thread"
+          placeholder="Search in thread..."
+          value={threadSearch}
+          onChange={(e) => setThreadSearch(e.target.value)}
+          style={{ width: "100%", padding: "8px 16px", borderRadius: "var(--radius-full)", border: "1px solid var(--glass-border)", background: "var(--glass-bg)", color: "var(--text-primary)" }}
+        />
+      )}
+
+      {activeEmail.threadMessages?.filter((msg) => {
+        if (!threadSearch) return true;
+        const q = threadSearch.toLowerCase();
+        const body = (msg.text || msg.html?.replace(/<[^>]+>/g, "") || "").toLowerCase();
+        return (msg.from || "").toLowerCase().includes(q) || body.includes(q) || (msg.subject || "").toLowerCase().includes(q);
+      }).map((msg) => (
+        <article
+          key={msg.id}
+          style={{ background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-lg)", overflow: "hidden" }}
+        >
+          <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 600, color: "var(--text-primary)", fontSize: "0.95rem" }}>{msg.from}</div>
+              <div style={{ fontSize: "0.82rem", color: "var(--text-secondary)" }}>To: {msg.to}</div>
+            </div>
+            <div style={{ fontSize: "0.82rem", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "8px" }}>
+              {msg.isOpened && <span title={`Read at ${new Date(msg.openedAt).toLocaleString()}`} style={{ color: "var(--info)", display: "inline-flex" }}><CheckCheck size={14} /></span>}
+              {msg.isTracked && !msg.isOpened && <span title="Sent & Tracked" style={{ display: "inline-flex" }}><Check size={14} /></span>}
+              <span>{relativeDate(msg.date)}</span>
+            </div>
+          </div>
+          <div style={{ background: "var(--bg-surface)" }}>
+            {msg.html ? (
+              <HtmlMessage html={msg.html} messageId={msg.id} />
+            ) : (
+              <pre style={{ padding: "24px", whiteSpace: "pre-wrap", fontFamily: "inherit", color: "var(--text-primary)", margin: 0, lineHeight: 1.6 }}>
+                {msg.text}
+              </pre>
+            )}
+          </div>
+          {msg.attachments?.length > 0 && (
+            <div style={{ padding: "16px", borderTop: "1px solid var(--glass-border)" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
+                {msg.attachments.map((att, i) => {
+                  const url = `/api/gmail/attachment?messageId=${msg.id}&accountId=${msg.accountId}&id=${att.attachmentId}&filename=${encodeURIComponent(att.filename)}&mimeType=${encodeURIComponent(att.mimeType)}`;
+                  const isImage = att.mimeType?.startsWith("image/");
+                  const isPdf = att.mimeType === "application/pdf";
+                  return (
+                    <div key={i} style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {isImage && (
+                        <a href={url} target="_blank" rel="noreferrer">
+                          <img src={url} alt={att.filename} style={{ maxWidth: "220px", maxHeight: "160px", objectFit: "cover", borderRadius: "8px", border: "1px solid var(--glass-border)", display: "block" }} />
+                        </a>
+                      )}
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ display: "flex", alignItems: "center", gap: "8px", padding: "8px 14px", background: "var(--glass-bg)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", textDecoration: "none", color: "var(--text-primary)", fontSize: "0.88rem" }}
+                      >
+                        {isImage ? <ImageIcon size={15} /> : isPdf ? <FileText size={15} /> : <Paperclip size={15} />}
+                        <span style={{ maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{att.filename}</span>
+                      </a>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </article>
+      ))}
+
+      {activeEmail.threadMessages?.length > 0 && (
+        <AIAssistant
+          key={activeEmail.id}
+          emailContent={activeEmail.threadMessages.map((m) => m.text || m.html?.replace(/<[^>]+>/g, "")).join("\n")}
+          onAction={(action, result) => {
+            if (action === "reply") openReply(activeEmail, result);
+          }}
+        />
+      )}
+
+      <div style={{ display: "flex", gap: "12px" }}>
+        <button type="button" className="btn-primary" onClick={() => openReply(activeEmail)} style={{ fontSize: "0.88rem", padding: "8px 16px" }}>
+          <Reply size={15} /> Reply
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const lastMsg = activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1] || activeEmail;
+            setComposeTo("");
+            setComposeSubject(activeEmail.subject?.startsWith("Fwd:") ? activeEmail.subject : `Fwd: ${activeEmail.subject || ""}`);
+            setComposeBody(`\n\n---------- Forwarded message ---------\nFrom: ${lastMsg.from}\nDate: ${lastMsg.date}\nSubject: ${lastMsg.subject}\nTo: ${lastMsg.to}\n\n${lastMsg.text || ""}`);
+            setComposeAttachments([]);
+            setComposeDraftId(null);
+            setComposeAccountId(activeEmail.accountId || activeAccountId);
+            setComposeOpen(true);
+          }}
+          style={{ background: "var(--glass-bg)", color: "var(--text-primary)", border: "1px solid var(--glass-border)", padding: "8px 16px", borderRadius: "var(--radius-lg)", fontWeight: 500, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.88rem" }}
+        >
+          <Forward size={15} /> Forward
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div className="flex-center" style={{ height: "100%", color: "var(--text-secondary)", flexDirection: "column", gap: "12px" }}>
+      <Mail size={40} style={{ opacity: 0.35 }} />
+      <p style={{ fontSize: "0.95rem" }}>Select a message to read</p>
+    </div>
+  );
+
+  /* ------------------------------------------------------------------ markup */
+
   return (
-    <div style={{ display: 'flex', height: '100%', width: '100%' }}>
-      {/* Email List Pane */}
-      <div className={`mobile-list-pane ${activeEmail ? 'mobile-hidden' : ''}`} ref={listScrollRef} onScroll={handleListScroll} style={{ 
-        width: '450px', 
-        height: '100%', 
-        overflowY: 'auto', 
-        borderRight: '1px solid var(--glass-border)',
-        background: 'transparent',
-        display: 'flex',
-        flexDirection: 'column'
-      }}>
-        
-        {/* Universal Search Bar */}
-        <div style={{ padding: '16px', borderBottom: '1px solid var(--glass-border)', background: 'rgba(10, 10, 10, 0.4)', position: 'sticky', top: 0, zIndex: 10, backdropFilter: 'blur(10px)' }}>
-          <form onSubmit={handleSearch} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button 
-                type="button" 
-                className="mobile-only"
-                onClick={() => window.dispatchEvent(new Event("toggleSidebar"))} 
-                style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '1.5rem', padding: '0 8px' }}>
-                ☰
+    <div style={{ display: "flex", height: "100%", width: "100%" }}>
+      {/* 1st panel — message list */}
+      <div
+        className={`mobile-list-pane ${activeEmail ? "mobile-hidden" : ""}`}
+        ref={listScrollRef}
+        onScroll={handleListScroll}
+        style={{
+          width: "var(--list-pane-width)",
+          flex: "0 0 var(--list-pane-width)",
+          height: "100%",
+          overflowY: "auto",
+          borderRight: "1px solid var(--glass-border)",
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        <div style={{ padding: "16px", borderBottom: "1px solid var(--glass-border)", background: "var(--glass-bg)", position: "sticky", top: 0, zIndex: 10 }}>
+          <form onSubmit={handleSearch} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              <button
+                type="button"
+                className="mobile-only lm-icon-btn"
+                aria-label="Open sidebar"
+                title="Open sidebar"
+                onClick={() => window.dispatchEvent(new Event("toggleSidebar"))}
+              >
+                <Menu size={16} />
               </button>
-              <button onClick={fetchInbox} style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s' }} title="Refresh Inbox">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.67-5.67"/></svg>
+              <button
+                type="button"
+                className="lm-icon-btn"
+                aria-label="Refresh inbox"
+                title="Refresh inbox"
+                onClick={() => { retryAttemptRef.current = 0; fetchInbox(); }}
+              >
+                <Refresh size={16} />
               </button>
-              <input 
-                type="text" 
+              <input
+                type="search"
+                aria-label={`Search in ${space}`}
                 placeholder={`Search in ${space}...`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ flex: 1, padding: '10px 16px', borderRadius: '24px', border: '1px solid var(--glass-border)', background: 'var(--glass-bg)', color: 'var(--text-primary)', outline: 'none', minWidth: '100px' }}
+                style={{ flex: 1, padding: "10px 16px", borderRadius: "var(--radius-full)", border: "1px solid var(--glass-border)", background: "var(--bg-surface)", color: "var(--text-primary)", minWidth: "80px" }}
               />
-              <button 
-                type="button" 
-                onClick={(e) => { e.preventDefault(); setFilterUnread(!filterUnread); }}
-                style={{ 
-                  background: filterUnread ? 'var(--text-primary)' : 'var(--glass-bg)', 
-                  color: filterUnread ? 'var(--bg-color)' : 'var(--text-primary)',
-                  border: '1px solid var(--glass-border)', 
-                  borderRadius: '24px', 
-                  padding: '8px 12px', 
-                  cursor: 'pointer',
-                  fontWeight: filterUnread ? '600' : '400',
-                  fontSize: '0.85rem'
-                }}>
+              <button
+                type="button"
+                onClick={() => setFilterUnread((v) => !v)}
+                aria-pressed={filterUnread}
+                aria-label="Show unread messages only"
+                title="Unread only"
+                style={{
+                  background: filterUnread ? "var(--accent-soft)" : "var(--glass-bg)",
+                  color: filterUnread ? "var(--accent)" : "var(--text-primary)",
+                  border: "1px solid " + (filterUnread ? "var(--accent-border)" : "var(--glass-border)"),
+                  borderRadius: "var(--radius-full)", padding: "7px 10px", cursor: "pointer", fontSize: "0.8rem", flexShrink: 0,
+                }}
+              >
                 Unread
               </button>
-              <button type="button" onClick={() => setShowFilters(!showFilters)} style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '24px', padding: '0 16px', color: 'var(--text-primary)', cursor: 'pointer', height: '38px' }}>
-                ⚙️
+              <button
+                type="button"
+                className="lm-icon-btn"
+                aria-label="More filters"
+                title="More filters"
+                aria-expanded={showFilters}
+                onClick={() => setShowFilters((v) => !v)}
+              >
+                <SlidersHorizontal size={16} />
               </button>
-              <button type="button" onClick={() => setShowShortcuts(s => !s)} title="Keyboard shortcuts" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '24px', padding: '0 12px', color: 'var(--text-secondary)', cursor: 'pointer', height: '38px', fontWeight: '700', fontSize: '0.9rem' }}>
-                ?
+              <button
+                type="button"
+                className="lm-icon-btn"
+                aria-label="Keyboard shortcuts"
+                title="Keyboard shortcuts"
+                aria-expanded={showShortcuts}
+                onClick={() => setShowShortcuts((v) => !v)}
+              >
+                <Keyboard size={16} />
               </button>
             </div>
             {showShortcuts && (
-              <div className="pop-in" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '12px', padding: '16px', marginTop: '8px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 24px', fontSize: '0.82rem' }}>
-                <div style={{ gridColumn: '1/-1', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>Keyboard Shortcuts</div>
-                {[['c', 'Compose'], ['r', 'Reply'], ['e', 'Archive'], ['j/k', 'Next/prev email'], ['Enter', 'Open focused email'], ['Esc', 'Close email'], ['⌘/Ctrl+K', 'Command palette']].map(([key, label]) => (
-                  <div key={key} style={{ display: 'flex', justifyContent: 'space-between', gap: '16px' }}>
-                    <kbd style={{ background: 'var(--bg-surface)', border: '1px solid var(--glass-border)', borderRadius: '4px', padding: '2px 7px', fontFamily: 'monospace', color: 'var(--text-primary)' }}>{key}</kbd>
-                    <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+              <div className="pop-in" style={{ background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-lg)", padding: "16px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 24px", fontSize: "0.82rem" }}>
+                <div style={{ gridColumn: "1/-1", fontWeight: 600, color: "var(--text-primary)", marginBottom: "4px" }}>Keyboard shortcuts</div>
+                {[
+                  ["c", "Compose"], ["r", "Reply"], ["e", "Archive"], ["f", "Full-screen message"],
+                  ["j/k", "Next / previous"], ["Enter", "Open message"], ["Esc", "Close / exit full"],
+                  ["⌘/Ctrl+K", "Command palette"],
+                ].map(([key, label]) => (
+                  <div key={key} style={{ display: "flex", justifyContent: "space-between", gap: "16px" }}>
+                    <kbd style={{ background: "var(--surface-raised)", border: "1px solid var(--glass-border)", borderRadius: "4px", padding: "2px 7px", fontFamily: "monospace", color: "var(--text-primary)" }}>{key}</kbd>
+                    <span style={{ color: "var(--text-secondary)" }}>{label}</span>
                   </div>
                 ))}
               </div>
             )}
             {showFilters && (
-              <div className="pop-in" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', background: 'var(--glass-bg)', borderRadius: '12px', border: '1px solid var(--glass-border)', marginTop: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <span style={{ width: '60px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>From</span>
-                  <input type="text" value={filterFrom} onChange={e => setFilterFrom(e.target.value)} style={{ flex: 1, padding: '4px 8px', background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', borderRadius: '4px' }} />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <span style={{ width: '60px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>To</span>
-                  <input type="text" value={filterTo} onChange={e => setFilterTo(e.target.value)} style={{ flex: 1, padding: '4px 8px', background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', borderRadius: '4px' }} />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <span style={{ width: '60px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Subject</span>
-                  <input type="text" value={filterSubject} onChange={e => setFilterSubject(e.target.value)} style={{ flex: 1, padding: '4px 8px', background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', borderRadius: '4px' }} />
-                </div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={filterAttachment} onChange={e => setFilterAttachment(e.target.checked)} />
-                  Has Attachment
+              <div className="pop-in" style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "12px", background: "var(--bg-surface)", borderRadius: "var(--radius-lg)", border: "1px solid var(--glass-border)" }}>
+                {[
+                  ["From", filterFrom, setFilterFrom],
+                  ["To", filterTo, setFilterTo],
+                  ["Subject", filterSubject, setFilterSubject],
+                ].map(([label, value, setValue]) => (
+                  <label key={label} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                    <span style={{ width: "56px", flexShrink: 0 }}>{label}</span>
+                    <input type="text" aria-label={`Filter by ${label.toLowerCase()}`} value={value} onChange={(e) => setValue(e.target.value)} style={{ flex: 1, minWidth: 0, padding: "4px 8px", background: "transparent", border: "1px solid var(--glass-border)", color: "var(--text-primary)", borderRadius: "var(--radius-sm)" }} />
+                  </label>
+                ))}
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                  <input type="checkbox" checked={filterAttachment} onChange={(e) => setFilterAttachment(e.target.checked)} /> Has attachment
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={filterUnread} onChange={e => setFilterUnread(e.target.checked)} />
-                  Unread Only
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                  <input type="checkbox" checked={filterUnread} onChange={(e) => setFilterUnread(e.target.checked)} /> Unread only
                 </label>
-                <button type="submit" className="btn-primary" style={{ padding: '6px', fontSize: '0.9rem', marginTop: '4px' }}>Apply Filters</button>
+                <button type="submit" className="btn-primary" style={{ padding: "6px", fontSize: "0.9rem" }}>Apply filters</button>
               </div>
             )}
           </form>
         </div>
 
-        {/* Label-specific actions bar */}
-        {activeLabelId && !loading && (
-          <div style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '10px', borderBottom: '1px solid var(--glass-border)', background: 'var(--bg-surface)', flexWrap: 'wrap' }}>
-            {space === 'Newsletters' && (
-              <button onClick={loadSubscriptions} style={{ background: 'var(--accent)', color: '#fff', border: 'none', padding: '5px 14px', borderRadius: '16px', fontSize: '0.82rem', cursor: 'pointer', fontWeight: 600 }}>
-                📋 Manage Subscriptions
-              </button>
-            )}
-            <button onClick={handleDeleteAll} disabled={deletingAll} style={{ background: 'transparent', color: '#ef4444', border: '1px solid #ef4444', padding: '5px 14px', borderRadius: '16px', fontSize: '0.82rem', cursor: 'pointer', opacity: deletingAll ? 0.6 : 1, marginLeft: 'auto' }}>
-              {deletingAll ? 'Moving to Trash…' : `🗑️ Trash all in ${space}`}
+        {loadError && (
+          <div role="alert" style={{ margin: "8px 12px 0", padding: "10px 12px", background: loadError.quota ? "var(--warning-soft)" : "var(--danger-soft)", border: "1px solid " + (loadError.quota ? "var(--accent-border)" : "var(--glass-border)"), borderRadius: "var(--radius-md)", display: "flex", alignItems: "center", gap: "10px", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+            {loadError.quota ? <ShieldAlert size={16} /> : <AlertTriangle size={16} />}
+            <span style={{ flex: 1 }}>{loadError.message}</span>
+            <button
+              type="button"
+              onClick={() => { clearRetryTimer(); retryAttemptRef.current = 0; fetchInbox(); }}
+              style={{ background: "transparent", border: "1px solid var(--glass-border)", color: "var(--text-primary)", borderRadius: "var(--radius-sm)", padding: "4px 10px", cursor: "pointer", flexShrink: 0 }}
+            >
+              Retry
             </button>
           </div>
         )}
 
-        {/* Subscription manager panel */}
+        {activeLabelId && !loading && (
+          <div style={{ padding: "8px 16px", display: "flex", alignItems: "center", gap: "10px", borderBottom: "1px solid var(--glass-border)", background: "var(--bg-surface)", flexWrap: "wrap" }}>
+            {space === "Newsletters" && (
+              <button type="button" onClick={loadSubscriptions} className="lm-toolbar-btn">
+                <ClipboardList size={14} /> Manage subscriptions
+              </button>
+            )}
+            <button type="button" onClick={handleDeleteAll} disabled={deletingAll} className="lm-toolbar-btn" style={{ marginLeft: "auto", color: "var(--danger)" }}>
+              <Trash2 size={14} /> {deletingAll ? "Moving to Trash..." : `Trash all in ${space}`}
+            </button>
+          </div>
+        )}
+
         {showSubscriptions && (
-          <div className="pop-in" style={{ margin: '0', borderBottom: '1px solid var(--glass-border)', background: 'var(--bg-surface)' }}>
-            <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--glass-border)' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.95rem' }}>📋 Subscriptions detected in your Newsletters folder</span>
-              <button onClick={() => setShowSubscriptions(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '1.2rem' }}>×</button>
+          <div className="pop-in" style={{ borderBottom: "1px solid var(--glass-border)", background: "var(--bg-surface)" }}>
+            <div style={{ padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--glass-border)" }}>
+              <span style={{ fontWeight: 600, fontSize: "0.9rem", display: "flex", alignItems: "center", gap: "8px" }}>
+                <ClipboardList size={15} /> Subscriptions detected in your Newsletters folder
+              </span>
+              <button type="button" className="lm-icon-btn" aria-label="Close subscriptions" title="Close" onClick={() => setShowSubscriptions(false)}><Check size={15} /></button>
             </div>
             {loadingSubscriptions ? (
-              <div style={{ padding: '20px 16px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Scanning newsletters…</div>
-            ) : subscriptions && subscriptions.length === 0 ? (
-              <div style={{ padding: '20px 16px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>No unsubscribe links found in recent newsletters.</div>
+              <div style={{ padding: "20px 16px", color: "var(--text-secondary)", fontSize: "0.9rem" }}>Scanning newsletters...</div>
+            ) : !subscriptions?.length ? (
+              <div style={{ padding: "20px 16px", color: "var(--text-secondary)", fontSize: "0.9rem" }}>No unsubscribe links found in recent newsletters.</div>
             ) : (
-              <div style={{ maxHeight: '280px', overflowY: 'auto' }}>
-                {(subscriptions || []).map((s, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 16px', borderBottom: '1px solid var(--glass-border)' }}>
+              <div style={{ maxHeight: "280px", overflowY: "auto" }}>
+                {subscriptions.map((s, i) => (
+                  <div key={i} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 16px", borderBottom: "1px solid var(--glass-border)" }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.email}</div>
+                      <div style={{ fontWeight: 600, fontSize: "0.88rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</div>
+                      <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.email}</div>
                     </div>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', flexShrink: 0 }}>{s.count} email{s.count !== 1 ? 's' : ''}</span>
-                    <a href={s.unsubscribeUrl} target="_blank" rel="noreferrer"
-                      style={{ flexShrink: 0, background: '#ef4444', color: '#fff', border: 'none', padding: '4px 12px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: 600, textDecoration: 'none', cursor: 'pointer' }}>
-                      Unsubscribe
-                    </a>
+                    <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)", flexShrink: 0 }}>{s.count} email{s.count !== 1 ? "s" : ""}</span>
+                    <a href={s.unsubscribeUrl} target="_blank" rel="noreferrer" style={{ fontSize: "0.78rem", color: "var(--danger)", textDecoration: "none", flexShrink: 0 }}>Unsubscribe</a>
                   </div>
                 ))}
               </div>
@@ -1030,518 +1895,256 @@ export default function InboxPage() {
           </div>
         )}
 
-        {/* Bulk Action / Select All Header */}
         {!loading && emails.length > 0 && (
-          <div style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '12px', borderBottom: '1px solid var(--glass-border)', background: 'var(--bg-surface)' }}>
-            <input 
-              type="checkbox" 
-              checked={allSelected} 
-              onChange={toggleSelectAll} 
-              style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+          <div style={{ padding: "8px 16px", display: "flex", alignItems: "center", gap: "12px", borderBottom: "1px solid var(--glass-border)", background: "var(--bg-surface)" }}>
+            <input
+              type="checkbox"
+              aria-label="Select all messages"
+              checked={allSelected}
+              onChange={toggleSelectAll}
+              style={{ width: "16px", height: "16px", cursor: "pointer" }}
             />
             {selectedEmails.length > 0 ? (
-              <div className="pop-in" style={{ display: 'flex', alignItems: 'center', gap: '16px', flex: 1 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>{selectedEmails.length} selected</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flex: 1, flexWrap: "wrap" }}>
+                <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>{selectedEmails.length} selected</span>
                 {isTrashSpace ? (
                   <>
-                    <button 
-                      onClick={handleRestoreSelected} 
-                      disabled={isDeleting}
-                      style={{ background: 'var(--accent)', color: '#fff', border: 'none', padding: '4px 12px', borderRadius: '16px', fontSize: '0.8rem', cursor: 'pointer', opacity: isDeleting ? 0.5 : 1 }}
-                    >
-                      {isDeleting ? "Working..." : "♻️ Restore"}
+                    <button type="button" className="lm-toolbar-btn" onClick={handleRestoreSelected} disabled={isDeleting}>
+                      <Refresh size={14} /> Restore
                     </button>
-                    <button 
-                      onClick={handlePermanentDelete} 
-                      disabled={isDeleting}
-                      style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '4px 12px', borderRadius: '16px', fontSize: '0.8rem', cursor: 'pointer', opacity: isDeleting ? 0.5 : 1 }}
-                    >
-                      {isDeleting ? "Working..." : "🔥 Delete"}
+                    <button type="button" className="lm-toolbar-btn" onClick={handlePermanentDelete} disabled={isDeleting} style={{ color: "var(--danger)" }}>
+                      <Trash2 size={14} /> Delete forever
                     </button>
                   </>
                 ) : (
                   <>
-                    <button 
-                      onClick={handleMarkReadSelected} 
-                      disabled={isDeleting}
-                      style={{ background: 'var(--glass-bg)', color: 'var(--text-primary)', border: '1px solid var(--glass-border)', padding: '4px 12px', borderRadius: '16px', fontSize: '0.8rem', cursor: 'pointer', opacity: isDeleting ? 0.5 : 1 }}
-                    >
-                      ✅ Read
+                    <button type="button" className="lm-toolbar-btn" onClick={handleMarkReadSelected} disabled={isDeleting}>
+                      <MailOpen size={14} /> Read
                     </button>
-                    <button 
-                      onClick={handleMarkUnreadSelected} 
-                      disabled={isDeleting}
-                      style={{ background: 'var(--glass-bg)', color: 'var(--text-primary)', border: '1px solid var(--glass-border)', padding: '4px 12px', borderRadius: '16px', fontSize: '0.8rem', cursor: 'pointer', opacity: isDeleting ? 0.5 : 1 }}
-                    >
-                      ✉️ Unread
+                    <button type="button" className="lm-toolbar-btn" onClick={handleMarkUnreadSelected} disabled={isDeleting}>
+                      <Mail size={14} /> Unread
                     </button>
-                    <button
-                      onClick={handleArchiveSelected}
-                      disabled={isDeleting}
-                      style={{ background: 'var(--glass-bg)', color: 'var(--text-primary)', border: '1px solid var(--glass-border)', padding: '4px 12px', borderRadius: '16px', fontSize: '0.8rem', cursor: 'pointer', opacity: isDeleting ? 0.5 : 1 }}
-                    >
-                      📦 Archive
+                    <button type="button" className="lm-toolbar-btn" onClick={handleArchiveSelected} disabled={isDeleting}>
+                      <Archive size={14} /> Archive
                     </button>
-                    <button
-                      onClick={handleDeleteSelected}
-                      disabled={isDeleting}
-                      style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '4px 12px', borderRadius: '16px', fontSize: '0.8rem', cursor: 'pointer', opacity: isDeleting ? 0.5 : 1 }}
-                    >
-                      {isDeleting ? "Deleting..." : "🗑️ Trash"}
+                    <button type="button" className="lm-toolbar-btn" onClick={handleDeleteSelected} disabled={isDeleting} style={{ color: "var(--danger)" }}>
+                      <Trash2 size={14} /> Trash
                     </button>
                   </>
                 )}
               </div>
             ) : (
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Select all</span>
+              <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)" }}>Select all</span>
             )}
           </div>
         )}
 
-        {/* Email List */}
         {loading ? (
-          <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {[1,2,3,4,5,6].map(i => (
-              <div key={i} style={{ display: 'flex', gap: '12px' }}>
-                <div className="skeleton-box" style={{ width: '16px', height: '16px', borderRadius: '4px' }}></div>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div className="skeleton-box" style={{ width: '40%', height: '16px' }}></div>
-                  <div className="skeleton-box" style={{ width: '80%', height: '14px' }}></div>
-                  <div className="skeleton-box" style={{ width: '60%', height: '12px', opacity: 0.6 }}></div>
+          <div style={{ padding: "0 16px" }}>
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="lm-skeleton-row">
+                <span className="skeleton-box" style={{ width: "16px", height: "16px", borderRadius: "4px", flexShrink: 0 }} />
+                <span className="skeleton-box" style={{ width: "16px", height: "16px", borderRadius: "50%", flexShrink: 0 }} />
+                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
+                  <span className="skeleton-box" style={{ width: "45%", height: "12px" }} />
+                  <span className="skeleton-box" style={{ width: "85%", height: "12px" }} />
+                  <span className="skeleton-box" style={{ width: "60%", height: "10px", opacity: 0.6 }} />
                 </div>
               </div>
             ))}
           </div>
-        ) : loadError ? (
-          <div role="alert" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 24px', color: 'var(--text-secondary)', gap: '12px' }}>
-            <span style={{ fontSize: '2.5rem' }}>⚠️</span>
-            <p style={{ margin: 0, fontWeight: 600, color: 'var(--text-primary)' }}>Couldn’t load this inbox</p>
-            <button type="button" className="btn-primary" onClick={() => fetchInbox()} style={{ padding: '8px 20px' }}>Retry</button>
-          </div>
-        ) : emails.length === 0 ? (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 24px', color: 'var(--text-secondary)', gap: '12px' }}>
-            <span style={{ fontSize: '3rem', opacity: 0.2 }}>
-              {space === 'Trash' ? '🗑️' : space === 'Sent' ? '📤' : space === 'Drafts' ? '📝' : space === 'Starred' ? '⭐' : '📭'}
-            </span>
-            <p style={{ margin: 0, fontWeight: 600, color: 'var(--text-primary)', fontSize: '1rem' }}>
-              {searchQuery || filterFrom || filterTo || filterSubject ? 'No results found' : `${space} is empty`}
+        ) : emails.length === 0 && !loadError ? (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "48px 24px", color: "var(--text-secondary)", gap: "12px" }}>
+            {hasFilters ? <Tag size={36} style={{ opacity: 0.4 }} /> : <Inbox size={36} style={{ opacity: 0.4 }} />}
+            <p style={{ margin: 0, fontWeight: 600, color: "var(--text-primary)", fontSize: "0.95rem" }}>
+              {hasFilters ? "No results found" : `${space} is empty`}
             </p>
-            <p style={{ margin: 0, fontSize: '0.85rem', textAlign: 'center' }}>
-              {searchQuery || filterFrom || filterTo || filterSubject ? 'Try adjusting your search or filters.' : 'Nothing here yet.'}
+            <p style={{ margin: 0, fontSize: "0.85rem", textAlign: "center" }}>
+              {hasFilters ? "Try adjusting your search or filters." : "Nothing here yet."}
             </p>
           </div>
-        ) : (
+        ) : emails.length > 0 ? (
           <>
-          <div ref={listWindowRef} className="email-list-window">
-          {startIndex > 0 && <div className="email-list-spacer" style={{ height: startIndex * ROW_HEIGHT }} aria-hidden="true" />}
-          {visibleEmails.map((email, visibleIdx) => {
-            const index = startIndex + visibleIdx;
-            const displayParticipant = isSentSpace || isDraftSpace || isSmtpSentSpace ? `To: ${email.to}` : email.from;
-            const isSelected = selectedEmails.includes(email.id);
-            const isActive = activeEmail?.id === email.id;
+            <div ref={listWindowRef} className="email-list-window" role="grid" aria-label={`${space} messages`} aria-rowcount={emails.length}>
+              {startIndex > 0 && <div className="email-list-spacer" style={{ height: startIndex * ROW_HEIGHT }} aria-hidden="true" />}
+              {visibleEmails.map((email, visibleIdx) => {
+                const index = startIndex + visibleIdx;
+                const displayParticipant = isSentSpace || isDraftSpace || isSmtpSentSpace
+                  ? `To: ${email.to || "(No recipient)"}`
+                  : email.from || "(Unknown sender)";
+                const isSelected = selectedEmails.includes(email.id);
+                const isActive = activeEmail?.id === email.id;
+                const isFocused = focusedIndex === index;
+                const chips = labelChipsFor(email);
+                const extraChips = (email.labelIds || []).filter((id) => !SYSTEM_LABELS.has(id) && labelColors[id]).length - chips.length;
 
-            const isFocused = focusedIndex === index;
-            return (
-              <div
-                key={email.id}
-                className="email-row"
-                onClick={() => { setFocusedIndex(index); handleEmailClick(email); }}
-                style={{
-                  height: ROW_HEIGHT,
-                  flexShrink: 0,
-                  padding: '12px 16px',
-                  borderBottom: '1px solid var(--glass-border)',
-                  cursor: 'pointer',
-                  background: isSelected ? 'rgba(99,102,241,0.15)' : (isActive ? 'var(--glass-bg)' : 'transparent'),
-                  borderLeft: isFocused && !isActive ? '3px solid var(--accent)' : (isSelected ? '4px solid var(--accent)' : '4px solid transparent'),
-                  display: 'flex',
-                  gap: '10px',
-                  position: 'relative',
-                  overflow: 'hidden',
-                }}
-              >
-                <div onClick={(e) => e.stopPropagation()} style={{ paddingTop: '2px' }}>
-                  <input 
-                    type="checkbox" 
-                    checked={isSelected}
-                    onChange={(e) => toggleSelect(e, email.id)}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                  />
-                </div>
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px', overflow: 'hidden' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '2px', lineHeight: 1.4 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, overflow: 'hidden' }}>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const action = email.isStarred ? "UNSTAR" : "STAR";
-                          // Optimistically update
-                          setEmails(prev => prev.map(m => m.id === email.id ? { ...m, isStarred: !m.isStarred } : m));
-                          if (activeEmail?.id === email.id) setActiveEmail(prev => ({ ...prev, isStarred: !prev.isStarred }));
-                          fetch("/api/gmail/star", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ action, messages: [{ id: email.id, accountId: email.accountId }] })
-                          }).catch(() => showToast("Error starring email"));
-                        }}
-                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, fontSize: '1.2rem', lineHeight: 1, color: email.isStarred ? '#fbbf24' : 'var(--text-secondary)', opacity: email.isStarred ? 1 : 0.5, flexShrink: 0 }}
-                      >
-                        {email.isStarred ? '★' : '☆'}
-                      </button>
-                      <span style={{ fontSize: '0.9rem', lineHeight: 1.4, fontWeight: isActive ? '700' : (email.isUnread ? '700' : '600'), color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {displayParticipant.split('<')[0].trim() || "(No Recipient)"}
-                      </span>
-                    </div>
-                    
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                      {isSentSpace && email.isOpened && <span title={`Read at ${new Date(email.openedAt).toLocaleString()}`} style={{ color: '#0ea5e9', fontSize: '0.9rem', fontWeight: 700 }}>✓✓</span>}
-                      {isSentSpace && email.isTracked && !email.isOpened && <span title="Sent & Tracked" style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>✓</span>}
-                      {email.isImportant && <span title="Important" style={{ color: '#f59e0b', fontSize: '0.8rem' }}>⬧</span>}
-                      {activeAccountId === 'unified' && (() => {
-                        const acct = accounts.find(a => a.id === email.accountId);
-                        const label = acct ? acct.email.split('@')[1].split('.')[0] : null;
-                        return label ? <span style={{ fontSize: '0.68rem', background: 'rgba(99,102,241,0.15)', color: 'var(--accent)', borderRadius: '4px', padding: '1px 5px', fontWeight: 600 }}>{label}</span> : null;
-                      })()}
-                      {/* Hover quick actions */}
-                      <div className="email-row-actions" onClick={e => e.stopPropagation()} style={{ display: 'flex', gap: '2px', opacity: 0, transition: 'opacity 0.15s' }}>
-                        <button onClick={() => handleArchiveEmail(email)} title="Archive (E)" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '4px', padding: '2px 6px', cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>📦</button>
-                        <button onClick={() => { fetch("/api/gmail/trash", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }) }); setEmails(prev => prev.filter(m => m.id !== email.id)); }} title="Trash" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '4px', padding: '2px 6px', cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>🗑️</button>
-                      </div>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: '400' }}>
-                        {new Date(email.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                      </span>
-                    </div>
-                  </div>
-                  <div style={{ fontWeight: email.isUnread && !isSelected ? '600' : '400', color: email.isUnread && !isSelected ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {email.subject}
-                  </div>
-                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.8 }}>
-                    {(email.preview || email.snippet || "").replace(/&quot;/g, '"')}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-          {endIndex < emails.length && <div className="email-list-spacer" style={{ height: (emails.length - endIndex) * ROW_HEIGHT }} aria-hidden="true" />}
-          </div>
-          {nextPageToken && (
-            <div style={{ padding: '16px', display: 'flex', justifyContent: 'center' }}>
-              <button
-                onClick={fetchMore}
-                disabled={loadingMore}
-                style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', padding: '10px 24px', borderRadius: '24px', cursor: loadingMore ? 'default' : 'pointer', fontSize: '0.9rem', opacity: loadingMore ? 0.6 : 1 }}
-              >
-                {loadingMore ? 'Loading...' : 'Load more'}
-              </button>
-            </div>
-          )}
-          </>
-        )}
-      </div>
-
-      {/* Reading Pane / Draft Compose */}
-      <div
-        className={`mobile-full-pane ${!activeEmail ? 'mobile-hidden' : ''}`}
-        style={{ flex: 1, height: '100%', overflowY: 'auto', background: 'var(--glass-bg)', position: 'relative' }}
-        onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
-        onTouchEnd={(e) => {
-          if (touchStartX.current === null) return;
-          const dx = e.changedTouches[0].clientX - touchStartX.current;
-          if (dx > 60) setActiveEmail(null); // swipe right to go back
-          touchStartX.current = null;
-        }}
-      >
-        {activeEmail?.isLoading ? (
-          <div className="flex-center" style={{ height: '100%', color: 'var(--text-secondary)' }}>
-            <div className="spinner" style={{ width: '24px', height: '24px', marginRight: '8px' }}></div>
-            Loading...
-          </div>
-        ) : activeEmail ? (
-          space === "Drafts" ? (
-            <ComposeModal 
-              userEmail={accounts.find(a => a.id === activeEmail.accountId)?.email || accounts.find(a => a.id === activeAccountId)?.email || "me"}
-              initialDraftId={activeEmail.id}
-              initialTo={activeEmail.to}
-              initialSubject={activeEmail.subject}
-              initialBody={activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1]?.html || activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1]?.text || ""}
-              initialAttachments={activeEmail.attachments || []}
-              initialAccountId={activeEmail.accountId}
-              contacts={contacts || []}
-              isInline={true}
-              onClose={(result) => {
-                if (result) {
-                  handleComposeClose(result);
-                  setActiveEmail(null);
-                } else {
-                  setActiveEmail(null);
-                  showToast("Draft Saved 💾");
-                }
-              }}
-            />
-          ) : (
-          <div className="pop-in" style={{ padding: '32px 48px', width: '100%', margin: '0', position: 'relative', display: 'flex', flexDirection: 'column' }}>
-              <button 
-                className="mobile-only" 
-                onClick={() => setActiveEmail(null)} 
-                style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', padding: '8px 16px', borderRadius: '8px', color: 'var(--text-primary)', cursor: 'pointer', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '8px', alignSelf: 'flex-start' }}>
-                <span>←</span> Back to Inbox
-              </button>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', marginBottom: '8px' }}>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const action = activeEmail.isStarred ? "UNSTAR" : "STAR";
-                    setActiveEmail(prev => ({ ...prev, isStarred: !prev.isStarred }));
-                    setEmails(prev => prev.map(m => m.id === activeEmail.id ? { ...m, isStarred: !m.isStarred } : m));
-                    fetch("/api/gmail/star", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, messages: [{ id: activeEmail.id, accountId: activeEmail.accountId }] }) });
-                  }}
-                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, fontSize: '1.8rem', color: activeEmail.isStarred ? '#fbbf24' : 'var(--text-secondary)', opacity: activeEmail.isStarred ? 1 : 0.5, marginTop: '2px' }}
-                >
-                  {activeEmail.isStarred ? '★' : '☆'}
-                </button>
-                <h2 style={{ fontSize: '1.8rem', fontWeight: '700', margin: 0 }}>{activeEmail.subject}</h2>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginBottom: '24px', paddingBottom: '24px', borderBottom: '1px solid var(--glass-border)', gap: '12px', flexWrap: 'wrap' }}>
-                  <div style={{ position: 'relative' }}>
-                    <button onClick={() => setSnoozeMenuOpen(!snoozeMenuOpen)} className="thread-action-btn" style={{ background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', padding: '4px 12px', borderRadius: '20px', fontSize: '0.8rem', cursor: 'pointer' }}>⏰ Snooze</button>
-                    {snoozeMenuOpen && (
-                       <div className="pop-in" style={{ position: 'absolute', top: '100%', right: 0, marginTop: '4px', background: 'var(--bg-surface)', border: '1px solid var(--glass-border)', borderRadius: '8px', zIndex: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                         <button onClick={() => handleSnooze(activeEmail, "LATER_TODAY")} style={{ padding: '8px 16px', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap' }}>Later Today (6 PM)</button>
-                         <button onClick={() => handleSnooze(activeEmail, "TOMORROW")} style={{ padding: '8px 16px', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap' }}>Tomorrow (8 AM)</button>
-                         <button onClick={() => handleSnooze(activeEmail, "NEXT_WEEK")} style={{ padding: '8px 16px', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap' }}>Next Week (Mon 8 AM)</button>
-                       </div>
-                    )}
-                  </div>
-                  <div style={{ position: 'relative' }}>
-                    <button onClick={() => { if(!moveMenuOpen) fetchLabels(); setMoveMenuOpen(!moveMenuOpen); }} className="thread-action-btn" style={{ background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', padding: '4px 12px', borderRadius: '20px', fontSize: '0.8rem', cursor: 'pointer' }}>📁 Move To</button>
-                    {moveMenuOpen && (
-                       <div className="pop-in" style={{ position: 'absolute', top: '100%', right: 0, marginTop: '4px', background: 'var(--bg-surface)', border: '1px solid var(--glass-border)', borderRadius: '8px', zIndex: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: '200px', maxHeight: '300px', overflowY: 'auto', zIndex: 20 }}>
-                         {userLabels.map(l => (
-                           <button key={l.id} onClick={() => handleMove(l.id)} style={{ padding: '8px 16px', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap' }}>{l.name}</button>
-                         ))}
-                         <form onSubmit={handleCreateLabel} style={{ padding: '8px', borderTop: '1px solid var(--glass-border)', display: 'flex', gap: '4px' }}>
-                           <input type="text" value={newLabelName} onChange={e => setNewLabelName(e.target.value)} placeholder="New label..." style={{ flex: 1, padding: '4px 8px', borderRadius: '4px', border: '1px solid var(--glass-border)', background: 'var(--glass-bg)', color: 'var(--text-primary)', outline: 'none' }} />
-                           <button type="submit" disabled={creatingLabel} style={{ background: 'var(--text-primary)', color: 'var(--bg-color)', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer' }}>+</button>
-                         </form>
-                       </div>
-                    )}
-                  </div>
-                  <button onClick={() => handleToggleImportant(activeEmail)} className="thread-action-btn" style={{ background: activeEmail.isImportant ? 'rgba(245,158,11,0.15)' : 'transparent', border: '1px solid var(--glass-border)', color: activeEmail.isImportant ? '#f59e0b' : 'var(--text-primary)', padding: '4px 12px', borderRadius: '20px', fontSize: '0.8rem', cursor: 'pointer' }}>
-                    {activeEmail.isImportant ? '⬧ Important' : '⬦ Important'}
-                  </button>
-                  <button onClick={() => handleSpamEmail(activeEmail)} className="thread-action-btn" style={{ background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-secondary)', padding: '4px 12px', borderRadius: '20px', fontSize: '0.8rem', cursor: 'pointer' }}>
-                    🚫 Spam
-                  </button>
-                  <button onClick={() => handleArchiveEmail(activeEmail)} className="thread-action-btn" style={{ background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', padding: '4px 12px', borderRadius: '20px', fontSize: '0.8rem', cursor: 'pointer' }}>
-                    📦 Archive
-                  </button>
-                  <button
-                    onClick={async () => {
-                      try {
-                        await fetch("/api/gmail/trash", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: [{ id: activeEmail.id, accountId: activeEmail.accountId }] }) });
-                        showToast("Thread deleted");
-                        setActiveEmail(null);
-                        fetchInbox();
-                      } catch (e) { showToast("Error deleting thread"); }
-                    }}
-                    className="thread-action-btn"
-                    style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '4px 12px', borderRadius: '20px', fontSize: '0.8rem', cursor: 'pointer' }}
-                  >
-                    🗑️ Delete
-                  </button>
-              </div>
-
-              {/* Unsubscribe banner */}
-              {activeEmail.threadMessages?.some(m => m.unsubscribeUrl) && (
-                <div style={{ marginBottom: '16px', padding: '10px 16px', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-                  <span style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>This is a mailing list email.</span>
-                  <a
-                    href={activeEmail.threadMessages.find(m => m.unsubscribeUrl)?.unsubscribeUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ fontSize: '0.85rem', color: 'var(--accent)', fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' }}
-                  >
-                    Unsubscribe →
-                  </a>
-                </div>
-              )}
-
-              {/* In-thread search */}
-              {activeEmail.threadMessages && activeEmail.threadMessages.length > 1 && (
-                <div style={{ marginBottom: '16px' }}>
-                  <input
-                    type="text"
-                    placeholder="Search in thread…"
-                    value={threadSearch}
-                    onChange={e => setThreadSearch(e.target.value)}
-                    style={{ width: '100%', padding: '8px 16px', borderRadius: '24px', border: '1px solid var(--glass-border)', background: 'var(--glass-bg)', color: 'var(--text-primary)', outline: 'none', fontSize: '0.9rem' }}
-                  />
-                </div>
-              )}
-
-              {/* Thread Messages */}
-              {activeEmail.threadMessages && activeEmail.threadMessages.filter(msg => {
-                if (!threadSearch) return true;
-                const q = threadSearch.toLowerCase();
-                const body = (msg.text || msg.html?.replace(/<[^>]+>/g, '') || '').toLowerCase();
-                return (msg.from || '').toLowerCase().includes(q) || body.includes(q) || (msg.subject || '').toLowerCase().includes(q);
-              }).map((msg, index) => (
-                <div key={msg.id} style={{ marginBottom: '24px', background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '16px', overflow: 'hidden' }}>
-                  <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--glass-border)', background: 'var(--glass-bg)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontWeight: '600', color: 'var(--text-primary)', fontSize: '1.1rem' }}>{msg.from}</div>
-                      <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>To: {msg.to}</div>
-                    </div>
-                    <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {msg.isOpened && <span title={`Read at ${new Date(msg.openedAt).toLocaleString()}`} style={{ color: '#0ea5e9', fontSize: '1.1rem', fontWeight: 700 }}>✓✓</span>}
-                      {msg.isTracked && !msg.isOpened && <span title="Sent & Tracked" style={{ color: 'var(--text-secondary)', fontSize: '1.1rem' }}>✓</span>}
-                      <span>{new Date(msg.date).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
-                    </div>
-                  </div>
-                  <div style={{ background: '#ffffff' }}>
-                    {msg.html ? (
-                      <iframe
-                        title={`msg-${msg.id}`}
-                        srcDoc={`<!DOCTYPE html><html><head><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #000000 !important; background-color: #ffffff !important; padding: 24px; margin: 0; word-wrap: break-word; } a { color: #2563eb; text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${msg.html}</body></html>`}
-                        onLoad={(e) => {
-                          try {
-                            const doc = e.target.contentWindow.document;
-                            const h = doc.documentElement.scrollHeight || doc.body.scrollHeight;
-                            e.target.style.height = `${h + 32}px`;
-                          } catch {}
-                        }}
-                        style={{ width: '100%', height: '0', minHeight: '200px', border: 'none', background: '#ffffff', borderRadius: '0 0 14px 14px', display: 'block' }}
-                      />
-                    ) : (
-                      <pre style={{ padding: '24px', whiteSpace: 'pre-wrap', fontFamily: 'inherit', color: '#000', margin: 0, lineHeight: '1.6' }}>{msg.text}</pre>
-                    )}
-                  </div>
-                  {msg.attachments && msg.attachments.length > 0 && (
-                    <div style={{ padding: '16px', borderTop: '1px solid var(--glass-border)' }}>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-                        {msg.attachments.map((att, i) => {
-                          const url = `/api/gmail/attachment?messageId=${msg.id}&accountId=${msg.accountId}&id=${att.attachmentId}&filename=${encodeURIComponent(att.filename)}&mimeType=${encodeURIComponent(att.mimeType)}`;
-                          const isImage = att.mimeType?.startsWith('image/');
-                          const isPdf = att.mimeType === 'application/pdf';
-                          return (
-                            <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                              {isImage && (
-                                <a href={url} target="_blank" rel="noreferrer">
-                                  <img src={url} alt={att.filename} style={{ maxWidth: '220px', maxHeight: '160px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--glass-border)', display: 'block' }} />
-                                </a>
-                              )}
-                              <a href={url} target="_blank" rel="noreferrer"
-                                style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 14px', background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '8px', textDecoration: 'none', color: 'var(--text-primary)', fontSize: '0.88rem' }}
-                              >
-                                <span>{isImage ? '🖼️' : isPdf ? '📄' : '📎'}</span>
-                                <span style={{ maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{att.filename}</span>
-                                {isPdf && <span style={{ fontSize: '0.75rem', color: 'var(--accent)', marginLeft: 'auto' }}>Preview ↗</span>}
-                              </a>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              {/* AI Assistant — sits close to reply actions for context */}
-              {activeEmail.threadMessages && activeEmail.threadMessages.length > 0 && (
-                <div style={{ marginTop: '24px', marginBottom: '8px' }}>
-                  <AIAssistant
-                    key={activeEmail.id}
-                    emailContent={activeEmail.threadMessages.map(m => m.text || m.html?.replace(/<[^>]+>/g, '')).join('\n')}
-                    onAction={(action, result) => {
-                      if (action === 'reply') {
-                        setComposeTo(activeEmail.from);
-                        setComposeSubject(activeEmail.subject.startsWith('Re:') ? activeEmail.subject : `Re: ${activeEmail.subject}`);
-                        setComposeBody(result);
-                        setComposeOpen(true);
+                return (
+                  <div
+                    key={email.id}
+                    className="email-row"
+                    role="row"
+                    tabIndex={0}
+                    aria-rowindex={index + 1}
+                    aria-selected={isSelected}
+                    aria-label={`${email.isUnread ? "Unread, " : ""}${displayParticipant}, ${email.subject}`}
+                    data-row-index={index}
+                    onClick={() => handleEmailClick(email, index)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleEmailClick(email, index);
                       }
                     }}
-                  />
-                </div>
-              )}
+                    style={{
+                      padding: "8px 16px",
+                      borderBottom: "1px solid var(--glass-border)",
+                      cursor: "pointer",
+                      background: isSelected ? "var(--surface-selected)" : isActive ? "var(--accent-soft)" : "transparent",
+                      borderLeft: `2px solid ${isFocused || isSelected ? "var(--accent)" : email.isUnread ? "var(--accent-border)" : "transparent"}`,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      position: "relative",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select message from ${displayParticipant}`}
+                      checked={isSelected}
+                      onChange={(e) => toggleSelect(e, email.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      style={{ width: "16px", height: "16px", cursor: "pointer", flexShrink: 0 }}
+                    />
+                    <button
+                      type="button"
+                      className="lm-icon-btn"
+                      aria-label={email.isStarred ? "Remove star" : "Star message"}
+                      title={email.isStarred ? "Remove star" : "Star message"}
+                      aria-pressed={!!email.isStarred}
+                      onClick={(e) => { e.stopPropagation(); handleToggleStar(email); }}
+                      style={{ border: "none", width: "24px", height: "24px", flexShrink: 0, color: email.isStarred ? "var(--warning)" : "var(--text-muted)" }}
+                    >
+                      <Star size={15} filled={!!email.isStarred} />
+                    </button>
 
-              {/* Reply/Forward actions */}
-              <div style={{ marginTop: '16px', display: 'flex', gap: '12px' }}>
-                <button 
-                  onClick={() => {
-                    const lastMsg = activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1] || activeEmail;
-                    const to = lastMsg.from.match(/<(.*?)>/) ? lastMsg.from.match(/<(.*?)>/)[1] : lastMsg.from;
-                    setComposeTo(to);
-                    setComposeSubject(activeEmail.subject.startsWith('Re:') ? activeEmail.subject : `Re: ${activeEmail.subject}`);
-                    setComposeBody('');
-                    setComposeOpen(true);
-                  }}
-                  className="thread-action-btn"
-                  style={{ background: 'var(--accent)', color: '#fff', border: 'none', padding: '10px 24px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
-                >
-                  ↩ Reply
-                </button>
+                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
+                      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px", position: "relative" }}>
+                        <span style={{
+                          fontSize: "0.87rem", lineHeight: 1.35,
+                          fontWeight: email.isUnread || isActive ? 700 : 500,
+                          color: "var(--text-primary)",
+                          whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                        }}>
+                          {displayParticipant.split("<")[0].trim()}
+                        </span>
+                        <span className="lm-row-date" style={{ fontSize: "0.72rem", color: "var(--text-secondary)", flexShrink: 0 }}>
+                          {relativeDate(email.date)}
+                        </span>
+                        <div className="lm-row-actions" onClick={(e) => e.stopPropagation()}>
+                          <button type="button" aria-label="Archive" title="Archive (E)" onClick={() => handleArchiveEmail(email)}><Archive size={14} /></button>
+                          <button type="button" aria-label="Move to Trash" title="Trash" onClick={() => handleQuickTrash(email)}><Trash2 size={14} /></button>
+                          <button type="button" aria-label="Mark as unread" title="Mark unread" onClick={() => handleMarkUnreadSingle(email)}><MailOpen size={14} /></button>
+                          <button type="button" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
+                        </div>
+                      </div>
+                      <div style={{
+                        fontWeight: email.isUnread ? 600 : 500,
+                        color: email.isUnread ? "var(--text-primary)" : "var(--text-secondary)",
+                        fontSize: "0.85rem", lineHeight: 1.35,
+                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                      }}>
+                        {email.subject}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                        {isSentSpace && email.isOpened && (
+                          <span title={`Read at ${new Date(email.openedAt).toLocaleString()}`} style={{ color: "var(--info)", display: "inline-flex", flexShrink: 0 }}><CheckCheck size={13} /></span>
+                        )}
+                        {isSentSpace && email.isTracked && !email.isOpened && (
+                          <span title="Sent & Tracked" style={{ color: "var(--text-secondary)", display: "inline-flex", flexShrink: 0 }}><Check size={13} /></span>
+                        )}
+                        {email.isImportant && (
+                          <span title="Important" style={{ color: "var(--warning)", display: "inline-flex", flexShrink: 0 }}><Important size={13} filled /></span>
+                        )}
+                        {activeAccountId === "unified" && (() => {
+                          const acct = accounts.find((a) => a.id === email.accountId);
+                          const name = acct?.email?.split("@")[1]?.split(".")[0];
+                          return name ? <span className="lm-chip" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>{name}</span> : null;
+                        })()}
+                        <span style={{ color: "var(--text-secondary)", fontSize: "0.76rem", lineHeight: 1.35, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>
+                          {(email.preview || email.snippet || "").replace(/&quot;/g, '"')}
+                        </span>
+                        {chips.map(renderChip)}
+                        {extraChips > 0 && <span className="lm-chip" title={`${extraChips} more labels`}>+{extraChips}</span>}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {endIndex < emails.length && <div className="email-list-spacer" style={{ height: (emails.length - endIndex) * ROW_HEIGHT }} aria-hidden="true" />}
+            </div>
+            {nextPageToken && (
+              <div style={{ padding: "16px", display: "flex", justifyContent: "center" }}>
                 <button
-                  onClick={() => {
-                    const lastMsg = activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1] || activeEmail;
-                    setComposeTo('');
-                    setComposeSubject(activeEmail.subject.startsWith('Fwd:') ? activeEmail.subject : `Fwd: ${activeEmail.subject}`);
-                    setComposeBody(`\n\n---------- Forwarded message ---------\nFrom: ${lastMsg.from}\nDate: ${lastMsg.date}\nSubject: ${lastMsg.subject}\nTo: ${lastMsg.to}\n\n${lastMsg.text || ''}`);
-                    setComposeOpen(true);
-                  }}
-                  className="thread-action-btn"
-                  style={{ background: 'var(--glass-bg)', color: 'var(--text-primary)', border: '1px solid var(--glass-border)', padding: '10px 24px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                  type="button"
+                  onClick={fetchMore}
+                  disabled={loadingMore}
+                  style={{ background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "10px 24px", borderRadius: "var(--radius-full)", cursor: loadingMore ? "default" : "pointer", fontSize: "0.9rem" }}
                 >
-                  ↪ Forward
+                  {loadingMore ? "Loading..." : "Load more"}
                 </button>
               </div>
-            </div>
-          )
-        ) : (
-          <div className="flex-center" style={{ height: '100%', color: 'var(--text-secondary)', flexDirection: 'column', gap: '16px' }}>
-            <span style={{ fontSize: '3rem', opacity: 0.2 }}>✉️</span>
-            <p>Select a message to read</p>
-          </div>
-        )}
+            )}
+          </>
+        ) : null}
       </div>
 
-      {/* Global Toast Notification */}
-      {toast && (
-        <div className="pop-in" style={{
-          position: 'fixed',
-          bottom: '24px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          background: 'var(--text-primary)',
-          color: 'var(--bg-color)',
-          padding: '12px 24px',
-          borderRadius: '32px',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
-          fontWeight: '600',
-          zIndex: 9999
-        }}>
-          {toast}
+      {/* 2nd panel — reading pane; full mode lifts it above everything */}
+      {readerMode === "full" && activeEmail && !activeEmail.isLoading && space !== "Drafts" ? (
+        <div
+          ref={fullReaderRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full screen message"
+          tabIndex={-1}
+          className="lm-full-reader"
+          style={{ position: "fixed", inset: 0, zIndex: "var(--z-toast)", background: "var(--bg-color)", overflowY: "auto", display: "flex", justifyContent: "center" }}
+          onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
+          onTouchEnd={(e) => {
+            if (touchStartX.current === null) return;
+            const dx = e.changedTouches[0].clientX - touchStartX.current;
+            if (dx > 60) closeReader();
+            touchStartX.current = null;
+          }}
+        >
+          <div style={{ width: "min(780px, 100%)", padding: "24px 20px 64px" }}>{readerContent}</div>
+        </div>
+      ) : (
+        <div
+          className={`mobile-full-pane ${!activeEmail ? "mobile-hidden" : ""}`}
+          style={{ flex: 1, height: "100%", overflowY: "auto", background: "var(--glass-bg)", position: "relative", maxWidth: "100%" }}
+          onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
+          onTouchEnd={(e) => {
+            if (touchStartX.current === null) return;
+            const dx = e.changedTouches[0].clientX - touchStartX.current;
+            if (dx > 60) closeReader();
+            touchStartX.current = null;
+          }}
+        >
+          <div style={{ maxWidth: "780px", margin: "0 auto", padding: "24px 32px" }}>{readerContent}</div>
         </div>
       )}
 
+      {/* Toasts */}
+      {toast && (
+        <div className="pop-in" role="status" style={{ position: "fixed", bottom: "24px", left: "50%", transform: "translateX(-50%)", background: "var(--text-primary)", color: "var(--bg-color)", padding: "12px 24px", borderRadius: "var(--radius-full)", boxShadow: "var(--shadow-lg)", fontWeight: 600, zIndex: "var(--z-toast)" }}>
+          {toast}
+        </div>
+      )}
       {undoToast && (
-        <div className="pop-in" style={{
-          position: 'fixed',
-          bottom: '80px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          background: 'var(--text-primary)',
-          color: 'var(--bg-color)',
-          padding: '12px 24px',
-          borderRadius: '32px',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
-          fontWeight: '600',
-          zIndex: 9999,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '16px'
-        }}>
+        <div className="pop-in" role="status" style={{ position: "fixed", bottom: "80px", left: "50%", transform: "translateX(-50%)", background: "var(--text-primary)", color: "var(--bg-color)", padding: "12px 24px", borderRadius: "var(--radius-full)", boxShadow: "var(--shadow-lg)", fontWeight: 600, zIndex: "var(--z-toast)", display: "flex", alignItems: "center", gap: "16px" }}>
           <span>{undoToast}</span>
-          <button onClick={handleUndo} style={{ background: 'var(--bg-color)', color: 'var(--text-primary)', border: 'none', padding: '4px 12px', borderRadius: '16px', fontWeight: 'bold', cursor: 'pointer' }}>Undo</button>
+          <button type="button" onClick={handleUndo} style={{ background: "var(--bg-color)", color: "var(--text-primary)", border: "none", padding: "4px 12px", borderRadius: "var(--radius-full)", fontWeight: 600, cursor: "pointer" }}>Undo</button>
         </div>
       )}
 
@@ -1549,16 +2152,13 @@ export default function InboxPage() {
       <CmdKPalette
         activeAccountId={activeAccountId}
         onOpenEmail={(email) => handleEmailClick(email)}
-        onSelectAccount={(id) => {
-          window.location.href = `/inbox?account=${id}`;
-        }}
+        onSelectAccount={(id) => { window.location.href = `/inbox?account=${id}`; }}
       />
 
-      {/* Global Reply / Compose Modal for Inbox Client */}
       {composeOpen && (
-        <ComposeModal 
-          userEmail={accounts.find(a => a.id === activeAccountId)?.email || "me"}
-          initialAccountId={activeAccountId}
+        <ComposeModal
+          userEmail={composerUserEmail}
+          initialAccountId={composeAccountId || activeAccountId}
           initialDraftId={composeDraftId}
           initialTo={composeTo}
           initialSubject={composeSubject}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Sparkles, MessageSquare, X } from "../../components/Icons.js";
 
 export default function AIAssistant({ emailContent, onAction }) {
   const [summary, setSummary] = useState(null);
@@ -82,11 +83,11 @@ export default function AIAssistant({ emailContent, onAction }) {
           onMouseOver={(e) => { if (!isSummarizing) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = 'var(--on-accent)'; } }}
           onMouseOut={(e) => { if (!isSummarizing) { e.currentTarget.style.background = 'var(--glass-bg)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
         >
-          ✨ {isSummarizing ? 'Summarizing…' : summary ? 'Regenerate summary' : 'Summarize'}
+          <Sparkles size={15} /> {isSummarizing ? 'Summarizing…' : summary ? 'Regenerate summary' : 'Summarize'}
         </button>
         {summary && (
-          <button type="button" onClick={clearSummary} style={{ background: 'transparent', border: '1px solid var(--glass-border)', padding: '8px 12px', borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-            Clear summary
+          <button type="button" onClick={clearSummary} aria-label="Clear summary" style={{ background: 'transparent', border: '1px solid var(--glass-border)', padding: '8px 12px', borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <X size={14} /> Clear summary
           </button>
         )}
 
@@ -111,11 +112,11 @@ export default function AIAssistant({ emailContent, onAction }) {
           onMouseOver={(e) => { if (!isReplying) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = 'var(--on-accent)'; } }}
           onMouseOut={(e) => { if (!isReplying) { e.currentTarget.style.background = 'var(--glass-bg)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
         >
-          💬 {isReplying ? 'Generating…' : replies ? 'Regenerate replies' : 'Smart Reply'}
+          <MessageSquare size={15} /> {isReplying ? 'Generating…' : replies ? 'Regenerate replies' : 'Smart Reply'}
         </button>
         {replies && (
-          <button type="button" onClick={clearReplies} style={{ background: 'transparent', border: '1px solid var(--glass-border)', padding: '8px 12px', borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-            Clear replies
+          <button type="button" onClick={clearReplies} aria-label="Clear replies" style={{ background: 'transparent', border: '1px solid var(--glass-border)', padding: '8px 12px', borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <X size={14} /> Clear replies
           </button>
         )}
       </div>
@@ -143,7 +144,7 @@ export default function AIAssistant({ emailContent, onAction }) {
           fontSize: '0.95rem'
         }}>
           <div style={{ fontWeight: '600', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            ✨ AI Summary
+            <Sparkles size={15} /> AI Summary
           </div>
           <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-secondary)' }}>{summary}</div>
         </div>

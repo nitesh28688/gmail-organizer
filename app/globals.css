@@ -101,12 +101,10 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   from { opacity: 0; transform: translateX(-8px); }
   to   { opacity: 1; transform: translateX(0); }
 }
+/* The sidebar now wraps each link in an unclassed row div with a sibling
+   expander button, so nth-child delays would target wrappers, not links.
+   Keep the entrance animation without a stagger. */
 .space-link { animation: slideInRight 0.25s ease-out forwards; opacity: 0; }
-.space-link:nth-child(1) { animation-delay: 0.04s; }
-.space-link:nth-child(2) { animation-delay: 0.08s; }
-.space-link:nth-child(3) { animation-delay: 0.12s; }
-.space-link:nth-child(4) { animation-delay: 0.16s; }
-.space-link:nth-child(5) { animation-delay: 0.20s; }
 .space-link:hover { background-color: var(--surface-hover) !important; }
 
 /* ── Layout utilities ── */
@@ -119,26 +117,139 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   flex: 0 0 var(--sidebar-width);
 }
 
-/* ── Email row hover and keyboard/touch quick actions ── */
-.email-row { transition: background var(--motion-fast); }
-.email-row:hover .email-row-actions { opacity: 1 !important; }
-.email-row:focus-within .email-row-actions { opacity: 1 !important; }
-.email-row-actions:focus-within { opacity: 1 !important; }
-@media (hover: none) {
-  .email-row-actions { opacity: 1 !important; }
-}
-.email-row:hover { background: var(--surface-hover) !important; }
-
 /* ── Virtualized inbox list ──
-   Only rows near the viewport are mounted; spacers preserve total height. */
+   Only rows near the viewport are mounted; spacers preserve total height.
+   ROW_HEIGHT (72px) in InboxClient.js must match these values exactly. */
 .email-list-window { display: flex; flex-direction: column; flex-shrink: 0; width: 100%; }
 .email-list-spacer { flex-shrink: 0; width: 100%; pointer-events: none; }
 .email-row {
-  height: 92px;
+  height: 72px;
   flex-shrink: 0;
   content-visibility: auto;
-  contain-intrinsic-size: auto 92px;
+  contain-intrinsic-size: auto 72px;
+  transition: background var(--motion-fast);
 }
+
+/* Date swaps for icon-only quick actions on hover, focus and touch. The date
+   keeps its space hidden so the row never reflows. */
+.lm-row-date { visibility: visible; }
+.email-row:hover .lm-row-date,
+.email-row:focus-within .lm-row-date { visibility: hidden; }
+.lm-row-actions {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+}
+.lm-row-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.lm-row-actions button:hover { background: var(--surface-hover); color: var(--text-primary); }
+.email-row:hover .lm-row-actions,
+.email-row:focus-within .lm-row-actions,
+.lm-row-actions:focus-within { display: flex; }
+@media (hover: none) {
+  .lm-row-date { visibility: hidden; }
+  .lm-row-actions { display: flex; }
+}
+
+/* ── Inbox primitives: icon buttons, chips, menus, toolbar, skeleton ── */
+.lm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--motion-fast), color var(--motion-fast);
+}
+.lm-icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+.lm-toolbar { background: var(--glass-bg); border: 1px solid var(--glass-border); }
+.lm-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-full);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.lm-toolbar-btn:hover { background: var(--surface-hover); }
+.lm-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: var(--z-dropdown);
+  min-width: 190px;
+  max-height: 300px;
+  overflow: hidden auto;
+  margin-top: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+}
+.lm-menu button {
+  padding: 8px 14px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.lm-menu button:hover { background: var(--surface-hover); }
+.lm-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 110px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+.lm-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 72px;
+  border-bottom: 1px solid var(--glass-border);
+}
+.lm-full-reader { scrollbar-gutter: stable; }
 
 /* ── Settings layout (stacks on mobile) ── */
 .settings-shell { display: flex; width: 100%; min-height: 100vh; }

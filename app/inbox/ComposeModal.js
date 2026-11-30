@@ -5,18 +5,34 @@ import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import Link from "@tiptap/extension-link";
+import {
+  X,
+  Minimize2,
+  Maximize2,
+  Link2,
+  Paperclip,
+  Sparkles,
+  Trash2,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardList,
+  Send,
+} from "../../components/Icons.js";
 
 const ToolbarBtn = ({ onClick, active, title, children }) => (
   <button
     type="button"
     title={title}
+    aria-label={title}
+    aria-pressed={!!active}
     onMouseDown={(e) => { e.preventDefault(); onClick(); }}
     style={{
       background: active ? "var(--accent)" : "transparent",
-      color: active ? "#fff" : "var(--text-primary)",
+      color: active ? "var(--on-accent)" : "var(--text-primary)",
       border: "1px solid var(--glass-border)",
-      borderRadius: "4px", padding: "2px 10px",
+      borderRadius: "var(--radius-sm)", padding: "2px 10px",
       cursor: "pointer", fontSize: "0.9rem", fontWeight: 600,
+      display: "inline-flex", alignItems: "center", gap: "4px",
     }}
   >
     {children}
@@ -53,12 +69,71 @@ export default function ComposeModal({
   const [scheduleTime, setScheduleTime] = useState("");
   const [aliases, setAliases] = useState([]);
   const [aliasError, setAliasError] = useState("");
+  // Deterministic on the server; the stored preference is applied after hydration.
   const [expanded, setExpanded] = useState(true);
 
+  const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
   const toDropdownRef = useRef(null);
   const ccDropdownRef = useRef(null);
   const bccDropdownRef = useRef(null);
   const autoSaveTimer = useRef(null);
+
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("composeExpanded");
+    if (stored === "compact" || stored === "expanded") {
+      queueMicrotask(() => setExpanded(stored === "expanded"));
+    }
+  }, []);
+
+  const toggleExpanded = () => {
+    setExpanded(prev => {
+      const next = !prev;
+      localStorage.setItem("composeExpanded", next ? "expanded" : "compact");
+      return next;
+    });
+  };
+
+  // Dialog semantics: focus on open, Tab cycles inside, Escape closes and the
+  // previously focused control is restored on unmount.
+  useEffect(() => {
+    const previouslyFocused = typeof document !== "undefined" ? document.activeElement : null;
+    const focusable = () => {
+      if (!dialogRef.current) return [];
+      return Array.from(dialogRef.current.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
+      )).filter(el => typeof el.getClientRects !== "function" || el.getClientRects().length > 0);
+    };
+    focusable()[0]?.focus();
+
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current(false);
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
+    };
+  }, []);
 
   // Tiptap editor
   const editor = useEditor({
@@ -192,35 +267,53 @@ export default function ComposeModal({
   };
 
   return (
-    <div className="pop-in" style={isInline ? {
-      width: "100%", height: "100%", display: "flex", flexDirection: "column",
-      background: "transparent", padding: "32px"
-    } : expanded ? {
-      position: "fixed", top: "4vh", left: 0, right: 0, margin: "0 auto",
-      width: "min(860px, calc(100vw - 48px))", height: "92vh",
-      background: "var(--bg-surface)", border: "1px solid var(--glass-border)",
-      borderRadius: "16px", boxShadow: "0 32px 64px rgba(0,0,0,0.6)",
-      display: "flex", flexDirection: "column", zIndex: 1000, overflow: "hidden"
-    } : {
-      position: "fixed", bottom: "24px", right: "24px",
-      width: "min(540px, calc(100vw - 48px))", minHeight: "480px",
-      background: "var(--bg-surface)", border: "1px solid var(--glass-border)",
-      borderRadius: "16px", boxShadow: "0 24px 48px rgba(0,0,0,0.5)",
-      display: "flex", flexDirection: "column", zIndex: 1000, overflow: "hidden"
-    }}>
-
-      <header style={{ padding: "16px", borderBottom: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--glass-bg)" }}>
-        <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 600 }}>{draftId ? "Resume Draft" : "New Message"}</h3>
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="compose-title"
+      aria-describedby="compose-desc"
+      className="pop-in"
+      style={isInline ? {
+        width: "100%", height: "100%", display: "flex", flexDirection: "column",
+        background: "transparent", padding: "32px"
+      } : expanded ? {
+        position: "fixed", top: "4vh", left: 0, right: 0, margin: "0 auto",
+        width: "min(860px, calc(100vw - 48px))", height: "92vh",
+        background: "var(--bg-surface)", border: "1px solid var(--glass-border)",
+        borderRadius: "var(--radius-xl)", boxShadow: "var(--shadow-lg)",
+        display: "flex", flexDirection: "column", zIndex: "var(--z-modal)", overflow: "hidden"
+      } : {
+        position: "fixed", bottom: "24px", right: "24px",
+        width: "min(540px, calc(100vw - 48px))", minHeight: "480px",
+        background: "var(--bg-surface)", border: "1px solid var(--glass-border)",
+        borderRadius: "var(--radius-xl)", boxShadow: "var(--shadow-lg)",
+        display: "flex", flexDirection: "column", zIndex: "var(--z-modal)", overflow: "hidden"
+      }}
+    >
+      <p id="compose-desc" className="sr-only">Compose a message. Press Escape or use the Close button to exit.</p>
+      <header style={{ padding: "12px 16px", borderBottom: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--glass-bg)" }}>
+        <h3 id="compose-title" style={{ margin: 0, fontSize: "0.95rem", fontWeight: 600 }}>{draftId ? "Resume Draft" : "New Message"}</h3>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <button
             type="button"
-            onClick={() => setExpanded(e => !e)}
+            onClick={toggleExpanded}
+            aria-label={expanded ? "Collapse compose window" : "Expand compose window"}
+            aria-pressed={expanded}
             title={expanded ? "Collapse" : "Expand"}
-            style={{ background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", fontSize: "1rem", padding: "2px 6px", lineHeight: 1 }}
+            style={{ width: '28px', height: '28px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", padding: 0, borderRadius: "var(--radius-sm)" }}
           >
-            {expanded ? "⊡" : "⊞"}
+            {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
-          <button onClick={() => onClose(false)} style={{ background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", fontSize: "1.2rem" }}>×</button>
+          <button
+            type="button"
+            onClick={() => onClose(false)}
+            aria-label="Close compose window"
+            title="Close"
+            style={{ width: '28px', height: '28px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", padding: 0, borderRadius: "var(--radius-sm)" }}
+          >
+            <X size={18} />
+          </button>
         </div>
       </header>
 
@@ -229,7 +322,7 @@ export default function ComposeModal({
         {/* From */}
         <div style={{ display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "6px 16px" }}>
           <label htmlFor="compose-from" style={{ width: "60px", color: "var(--text-secondary)", lineHeight: "28px" }}>From:</label>
-          <select id="compose-from" value={aliasId} onChange={e => { setAliasId(e.target.value); triggerAutoSave(); }} style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "4px", outline: "none" }}>
+          <select id="compose-from" value={aliasId} onChange={e => { setAliasId(e.target.value); triggerAutoSave(); }} style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "var(--radius-sm)", outline: "none" }}>
             <option value="">Default ({userEmail})</option>
             {aliases.filter(a => a.email.toLowerCase() !== userEmail.toLowerCase()).map(a => (
               <option key={a.id} value={a.id}>
@@ -240,7 +333,7 @@ export default function ComposeModal({
         </div>
         {aliasError && aliases.length === 0 && (
           <div style={{ padding: '6px 16px', fontSize: '0.78rem', color: 'var(--warning)' }} role="status">
-            {aliasError} — add the address in Settings → From identities &amp; SMTP.
+            {aliasError} — add the address in Settings, under From identities &amp; SMTP.
           </div>
         )}
 
@@ -251,21 +344,26 @@ export default function ComposeModal({
           { label: "Bcc:", val: bcc, set: setBcc, ref: bccDropdownRef, id: "bcc" },
         ].map(({ label, val, set, ref, id }) => (
           <div key={id} style={{ position: "relative", display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "6px 16px", alignItems: "center" }}>
-            <label style={{ width: "60px", color: "var(--text-secondary)" }}>{label}</label>
+            <label htmlFor={`compose-${id}`} style={{ width: "60px", color: "var(--text-secondary)" }}>{label}</label>
             <input
+              id={`compose-${id}`}
               type="text" value={val} onChange={e => { set(e.target.value); triggerAutoSave(); }}
               onFocus={() => { if (ref.current) ref.current.style.display = "block"; }}
               onBlur={() => setTimeout(() => { if (ref.current) ref.current.style.display = "none"; }, 200)}
-              style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "4px", outline: "none" }}
+              style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "var(--radius-sm)", outline: "none" }}
             />
-            <div ref={ref} style={{ display: "none", position: "absolute", top: "100%", left: "76px", right: "16px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "8px", zIndex: 10, maxHeight: "200px", overflowY: "auto", boxShadow: "0 8px 24px rgba(0,0,0,0.5)" }}>
+            <div ref={ref} style={{ display: "none", position: "absolute", top: "100%", left: "76px", right: "16px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", zIndex: 10, maxHeight: "200px", overflowY: "auto", boxShadow: "var(--shadow-md)" }}>
               {contacts.filter(c => c.toLowerCase().includes(val.toLowerCase()) && c !== val).slice(0, 10).map((c, i) => (
-                <div key={i} onClick={() => { set(c); if (ref.current) ref.current.style.display = "none"; }}
-                  style={{ padding: "8px 16px", cursor: "pointer", borderBottom: "1px solid var(--glass-border)", color: "var(--text-primary)" }}
-                  onMouseOver={e => e.currentTarget.style.background = "var(--glass-border)"}
-                  onMouseOut={e => e.currentTarget.style.background = "transparent"}>
+                <button
+                  type="button"
+                  key={i}
+                  onClick={() => { set(c); if (ref.current) ref.current.style.display = "none"; }}
+                  style={{ display: 'block', width: '100%', textAlign: 'left', padding: "8px 16px", cursor: "pointer", color: "var(--text-primary)", background: 'transparent', border: 'none', borderBottom: '1px solid var(--glass-border)' }}
+                  onMouseOver={e => e.currentTarget.style.background = "var(--surface-hover)"}
+                  onMouseOut={e => e.currentTarget.style.background = "transparent"}
+                >
                   {c}
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -273,9 +371,9 @@ export default function ComposeModal({
 
         {/* Subject */}
         <div style={{ display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "6px 16px", alignItems: "center" }}>
-          <label style={{ width: "60px", color: "var(--text-secondary)" }}>Subject:</label>
-          <input type="text" value={subject} onChange={e => { setSubject(e.target.value); triggerAutoSave(); }}
-            style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "4px", outline: "none" }} />
+          <label htmlFor="compose-subject" style={{ width: "60px", color: "var(--text-secondary)" }}>Subject:</label>
+          <input id="compose-subject" type="text" value={subject} onChange={e => { setSubject(e.target.value); triggerAutoSave(); }}
+            style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "var(--radius-sm)", outline: "none" }} />
         </div>
 
         {/* Toolbar */}
@@ -283,17 +381,17 @@ export default function ComposeModal({
           <ToolbarBtn onClick={() => editor?.chain().focus().toggleBold().run()} active={editor?.isActive("bold")} title="Bold"><b>B</b></ToolbarBtn>
           <ToolbarBtn onClick={() => editor?.chain().focus().toggleItalic().run()} active={editor?.isActive("italic")} title="Italic"><i>I</i></ToolbarBtn>
           <ToolbarBtn onClick={() => editor?.chain().focus().toggleUnderline().run()} active={editor?.isActive("underline")} title="Underline"><u>U</u></ToolbarBtn>
-          <ToolbarBtn onClick={setLink} active={editor?.isActive("link")} title="Link">🔗</ToolbarBtn>
-          <ToolbarBtn onClick={() => editor?.chain().focus().toggleBulletList().run()} active={editor?.isActive("bulletList")} title="Bullet list">• List</ToolbarBtn>
-          <ToolbarBtn onClick={() => editor?.chain().focus().clearNodes().unsetAllMarks().run()} active={false} title="Clear formatting"><span style={{ fontSize: "0.75rem" }}>Tx</span></ToolbarBtn>
+          <ToolbarBtn onClick={setLink} active={editor?.isActive("link")} title="Link"><Link2 size={14} /></ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().toggleBulletList().run()} active={editor?.isActive("bulletList")} title="Bullet list"><ClipboardList size={14} /> List</ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().clearNodes().unsetAllMarks().run()} active={false} title="Clear formatting"><X size={14} /></ToolbarBtn>
         </div>
 
         {/* Tiptap Editor */}
         <div style={{ position: "relative", flex: 1, overflowY: "auto" }}>
           <EditorContent editor={editor} />
           {aiLoading && (
-            <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: "bold" }}>
-              ✨ AI is drafting…
+            <div role="status" aria-live="polite" style={{ position: "absolute", inset: 0, background: "var(--glass-bg)", backdropFilter: 'blur(2px)', display: "flex", alignItems: "center", justifyContent: "center", gap: '8px', color: "var(--text-primary)", fontWeight: 600 }}>
+              <Sparkles size={18} /> AI is drafting…
             </div>
           )}
         </div>
@@ -302,58 +400,90 @@ export default function ComposeModal({
         {attachments.length > 0 && (
           <div style={{ padding: "8px 16px", borderTop: "1px solid var(--glass-border)", display: "flex", flexWrap: "wrap", gap: "8px" }}>
             {attachments.map((att, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", gap: "4px", background: "var(--glass-border)", padding: "4px 8px", borderRadius: "4px", fontSize: "0.8rem" }}>
+              <div key={i} style={{ display: "flex", alignItems: "center", gap: "4px", background: "var(--surface-hover)", padding: "4px 8px", borderRadius: "var(--radius-sm)", fontSize: "0.8rem" }}>
+                <Paperclip size={13} />
                 <span style={{ maxWidth: "100px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{att.filename}</span>
-                <button type="button" onClick={() => setAttachments(p => p.filter((_, j) => j !== i))} style={{ background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer" }}>✕</button>
+                <button
+                  type="button"
+                  onClick={() => setAttachments(p => p.filter((_, j) => j !== i))}
+                  aria-label={`Remove attachment ${att.filename}`}
+                  title="Remove attachment"
+                  style={{ background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", padding: 0, display: 'inline-flex' }}
+                >
+                  <X size={13} />
+                </button>
               </div>
             ))}
           </div>
         )}
 
         {/* Footer */}
-        <div style={{ padding: "16px", borderTop: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+        <div style={{ padding: "12px 16px", borderTop: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <div>
               <input type="file" id="file-upload" multiple onChange={handleFileChange} style={{ display: "none" }} />
-              <label htmlFor="file-upload" style={{ cursor: "pointer", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "4px" }}>
-                <span style={{ fontSize: "1.2rem" }}>📎</span> Attach
+              <label htmlFor="file-upload" style={{ cursor: "pointer", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "6px", fontSize: '0.85rem' }}>
+                <Paperclip size={16} /> Attach
               </label>
             </div>
             <div style={{ position: "relative" }}>
-              <button type="button" onClick={() => setAiMenuOpen(!aiMenuOpen)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "4px" }}>
-                <span style={{ fontSize: "1.2rem" }}>✨</span> AI Draft
+              <button
+                type="button"
+                onClick={() => setAiMenuOpen(!aiMenuOpen)}
+                aria-expanded={aiMenuOpen}
+                aria-haspopup="menu"
+                style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "6px", fontSize: '0.85rem' }}
+              >
+                <Sparkles size={16} /> AI Draft
               </button>
               {aiMenuOpen && (
-                <div style={{ position: "absolute", bottom: "100%", left: 0, marginBottom: "8px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "8px", boxShadow: "0 8px 24px rgba(0,0,0,0.3)", padding: "8px 0", zIndex: 1001, minWidth: "200px" }}>
-                  <div style={{ padding: "4px 16px", fontSize: "0.75rem", color: "var(--text-secondary)", textTransform: "uppercase", fontWeight: 700, marginBottom: "4px" }}>✨ AI Assistant</div>
+                <div role="menu" aria-label="AI Draft commands" style={{ position: "absolute", bottom: "100%", left: 0, marginBottom: "8px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", boxShadow: "var(--shadow-md)", padding: "8px 0", zIndex: 1001, minWidth: "200px" }}>
+                  <div style={{ padding: "4px 16px", fontSize: "0.75rem", color: "var(--text-secondary)", textTransform: "uppercase", fontWeight: 700, marginBottom: "4px", display: 'flex', alignItems: 'center', gap: '6px' }}><Sparkles size={13} /> AI Assistant</div>
                   {["Formalize", "Fix Spelling & Grammar", "Make Professional", "Make Concise"].map(cmd => (
-                    <div key={cmd} onClick={() => handleAIDraft(cmd)}
-                      style={{ padding: "8px 16px", cursor: "pointer", fontSize: "0.9rem", color: "var(--text-primary)" }}
-                      onMouseOver={e => e.currentTarget.style.background = "var(--glass-border)"}
-                      onMouseOut={e => e.currentTarget.style.background = "transparent"}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      key={cmd}
+                      onClick={() => handleAIDraft(cmd)}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', padding: "8px 16px", cursor: "pointer", fontSize: "0.9rem", color: "var(--text-primary)", background: 'transparent', border: 'none' }}
+                      onMouseOver={e => e.currentTarget.style.background = "var(--surface-hover)"}
+                      onMouseOut={e => e.currentTarget.style.background = "transparent"}
+                    >
                       {cmd}
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
             </div>
-            <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)", opacity: saveStatus ? 1 : 0, transition: "opacity 0.3s" }}>{saveStatus}</span>
+            <span role="status" aria-live="polite" style={{ fontSize: "0.8rem", color: saveStatus === "Save failed" ? 'var(--danger)' : 'var(--text-secondary)', opacity: saveStatus ? 1 : 0, transition: "opacity 0.3s", display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+              {saveStatus === "Saved" && <CheckCircle2 size={13} />}
+              {saveStatus}
+            </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <button type="button" onClick={handleDiscard} style={{ background: "transparent", border: "1px solid var(--glass-border)", color: "var(--text-secondary)", padding: "8px 16px", borderRadius: "8px", cursor: "pointer" }}>
-              🗑️ Discard
+            <button type="button" onClick={handleDiscard} aria-label="Discard message" style={{ background: "transparent", border: "1px solid var(--glass-border)", color: "var(--text-secondary)", padding: "8px 12px", borderRadius: "var(--radius-md)", cursor: "pointer", fontSize: '0.85rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <Trash2 size={15} /> Discard
             </button>
             <div style={{ position: "relative" }}>
-              <button type="button" onClick={() => setShowSchedule(!showSchedule)} style={{ background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "8px 12px", borderRadius: "8px 0 0 8px", cursor: "pointer" }}>🕒</button>
+              <button
+                type="button"
+                onClick={() => setShowSchedule(!showSchedule)}
+                aria-label="Schedule send"
+                aria-expanded={showSchedule}
+                style={{ width: '38px', height: '36px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", borderRadius: "var(--radius-md) 0 0 var(--radius-md)", cursor: "pointer", padding: 0 }}
+              >
+                <CalendarClock size={16} />
+              </button>
               {showSchedule && (
-                <div style={{ position: "absolute", bottom: "100%", right: 0, marginBottom: "8px", padding: "16px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "8px", boxShadow: "0 8px 24px rgba(0,0,0,0.3)", zIndex: 1002, display: "flex", flexDirection: "column", gap: "8px", width: "250px" }}>
-                  <label style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>Schedule send:</label>
-                  <input type="datetime-local" value={scheduleTime} onChange={e => setScheduleTime(e.target.value)} style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--glass-border)", background: "var(--glass-bg)", color: "var(--text-primary)" }} />
+                <div style={{ position: "absolute", bottom: "100%", right: 0, marginBottom: "8px", padding: "16px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", boxShadow: "var(--shadow-md)", zIndex: 1002, display: "flex", flexDirection: "column", gap: "8px", width: "250px" }}>
+                  <label htmlFor="compose-schedule-time" style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>Schedule send:</label>
+                  <input id="compose-schedule-time" type="datetime-local" value={scheduleTime} onChange={e => setScheduleTime(e.target.value)} style={{ padding: "8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--glass-border)", background: "var(--glass-bg)", color: "var(--text-primary)" }} />
                   <button type="button" className="btn-primary" onClick={() => handleSend(null, scheduleTime)} disabled={!scheduleTime || !to}>Schedule Send</button>
                 </div>
               )}
             </div>
-            <button type="submit" disabled={sending || aiLoading || !to} className="btn-primary" style={{ padding: "8px 24px", borderRadius: "0 8px 8px 0", opacity: (sending || aiLoading || !to) ? 0.7 : 1 }}>
+            <button type="submit" disabled={sending || aiLoading || !to} className="btn-primary" style={{ padding: "8px 20px", borderRadius: "0 var(--radius-md) var(--radius-md) 0", opacity: (sending || aiLoading || !to) ? 0.7 : 1, gap: '6px' }}>
+              <Send size={15} />
               {sending ? "Sending…" : "Send"}
             </button>
           </div>

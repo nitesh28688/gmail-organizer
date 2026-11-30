@@ -5,87 +5,110 @@ import { useSearchParams } from "next/navigation";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
+import {
+  Landmark,
+  Receipt,
+  Plug,
+  Mail,
+  Target,
+  Globe,
+  Package,
+  Cpu,
+  ShieldAlert,
+  CalendarClock,
+  Briefcase,
+  Plane,
+  CheckCircle2,
+  XCircle,
+  X,
+  Play,
+  Plus,
+  ChevronLeft,
+  ArrowRight,
+  Sun,
+  Moon,
+} from "../../components/Icons.js";
 
 const PRESETS = [
   {
-    emoji: "🏦", name: "Bank Statements",
+    Icon: Landmark, name: "Bank Statements",
     labelName: "Organizer/Bank-Statements",
     query: "(subject:\"statement\" OR \"account statement\" OR \"e-statement\" OR \"monthly statement\") (bank OR card OR HDFC OR ICICI OR SBI OR AXIS OR \"credit card\" OR HSBC OR \"American Express\") -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "Official monthly bank statements and credit card billing summaries"
   },
   {
-    emoji: "🧾", name: "Invoices & Receipts",
+    Icon: Receipt, name: "Invoices & Receipts",
     labelName: "Organizer/Invoices",
     query: "(invoice OR receipt OR bill OR transaction OR \"payment receipt\" OR \"tax invoice\" OR \"payment confirmation\" OR \"bill payment\" OR \"subscription invoice\") -subject:statement -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "Payment receipts, customer invoices, purchase confirmations, and transaction alerts"
   },
   {
-    emoji: "🏛️", name: "GST & Tax",
+    Icon: Landmark, name: "GST & Tax",
     labelName: "Organizer/Tax",
     query: "(GST OR TDS OR ITR OR \"income tax\" OR \"e-way bill\" OR GSTIN OR \"tax return\" OR \"advance tax\" OR \"tax filing\" OR \"tax notice\") -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "GST returns, tax filings, TDS certificates, and government tax updates"
   },
   {
-    emoji: "🔌", name: "Utility Bills & Recharges",
+    Icon: Plug, name: "Utility Bills & Recharges",
     labelName: "Organizer/Utility-Bills",
     query: "(\"utility bill\" OR \"internet bill\" OR \"mobile bill\" OR \"postpaid\" OR recharge OR electricity OR water OR piped OR broadband OR \"due date\" OR actcorp OR telecom OR Airtel OR Jio) -invoice -receipt -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "Electricity, water, gas, broadband, and postpaid mobile bills"
   },
   {
-    emoji: "📧", name: "Newsletters",
+    Icon: Mail, name: "Newsletters",
     labelName: "Organizer/Newsletters",
     query: "(newsletter OR digest OR \"weekly update\" OR \"mailing list\" OR \"view in browser\" OR \"email preferences\") -subject:invoice -subject:receipt -subject:order -subject:payment -subject:bill -subject:statement -subject:security -subject:OTP -in:trash -in:draft",
     archive: true, markRead: true,
     desc: "Subscribed newsletters, email digests, blog updates — auto-archived & marked read"
   },
   {
-    emoji: "🎯", name: "Promotions & Offers",
+    Icon: Target, name: "Promotions & Offers",
     labelName: "Organizer/Promotions",
     query: "category:promotions (\"% off\" OR discount OR coupon OR promo OR \"flash sale\" OR deal OR \"limited time\" OR \"exclusive offer\" OR \"special offer\") -in:trash -in:draft",
     archive: true, markRead: true,
     desc: "Sales, discount codes, coupons, and promotional marketing — auto-archived & marked read"
   },
   {
-    emoji: "🌐", name: "Social Media",
+    Icon: Globe, name: "Social Media",
     labelName: "Organizer/Social",
     query: "category:social OR (linkedin OR twitter OR facebook OR instagram OR youtube OR medium OR substack OR threads) -in:trash -in:draft",
     archive: true, markRead: true,
     desc: "Platform updates, follower alerts, and network activities — auto-archived & marked read"
   },
   {
-    emoji: "📦", name: "Orders & Shipping",
+    Icon: Package, name: "Orders & Shipping",
     labelName: "Organizer/Orders",
     query: "(\"your order\" OR \"order confirmation\" OR \"order #\" OR shipping OR \"tracking number\" OR delivery OR dispatched OR \"out for delivery\" OR \"has been shipped\" OR \"delivered\") -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "E-commerce order confirmations, shipping alerts, and delivery notices"
   },
   {
-    emoji: "⚙️", name: "SaaS & Tool Alerts",
+    Icon: Cpu, name: "SaaS & Tool Alerts",
     labelName: "Organizer/SaaS",
     query: "(github OR slack OR jira OR trello OR linear OR asana OR figma OR vercel OR netlify OR postman) (assigned OR commented OR \"pull request\" OR mention OR notification OR reply OR activity OR alert) -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "Notifications, issue assignments, and task updates from product & dev tools"
   },
   {
-    emoji: "🛡️", name: "Security & Logins",
+    Icon: ShieldAlert, name: "Security & Logins",
     labelName: "Organizer/Security",
     query: "(OTP OR \"verification code\" OR \"password reset\" OR \"confirm email\" OR \"login attempt\" OR \"security alert\" OR 2FA OR \"verification link\" OR \"temporary password\" OR \"secure code\") -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "One-time passwords, login codes, password resets, and security alarms"
   },
   {
-    emoji: "💼", name: "Meetings & Invites",
+    Icon: Briefcase, name: "Meetings & Invites",
     labelName: "Organizer/Meetings",
     query: "(\"calendar invite\" OR \"meeting request\" OR agenda OR \"you've been invited\" OR conference OR webinar OR \"Google Meet\" OR zoom OR \"join the meeting\" OR \"Microsoft Teams\") -in:trash -in:draft",
     archive: false, markRead: false,
     desc: "Calendar invites, Google Meet or Zoom links, and conference agendas"
   },
   {
-    emoji: "✈️", name: "Travel & Stays",
+    Icon: Plane, name: "Travel & Stays",
     labelName: "Organizer/Travel",
     query: "(booking OR reservation OR flight OR hotel OR itinerary OR \"check-in\" OR airbnb OR \"boarding pass\" OR \"your trip\" OR \"e-ticket\" OR makemytrip OR cleartrip OR goibibo OR \"bus ticket\") -in:trash -in:draft",
     archive: false, markRead: false,
@@ -93,20 +116,30 @@ const PRESETS = [
   },
 ];
 
-const Toggle = ({ on, onChange }) => (
+const StatusIcon = ({ status }) => {
+  if (typeof status !== "string") return null;
+  if (status.startsWith("Saved")) return <CheckCircle2 size={15} />;
+  if (status.startsWith("Error")) return <XCircle size={15} />;
+  return null;
+};
+
+const Toggle = ({ on, onChange, label }) => (
   <button
     type="button"
     onClick={onChange}
+    role="switch"
+    aria-checked={!!on}
+    aria-label={label}
     style={{
-      width: '44px', height: '24px', borderRadius: '12px', border: 'none', cursor: 'pointer',
+      width: '44px', height: '24px', borderRadius: 'var(--radius-full)', border: 'none', cursor: 'pointer',
       background: on ? 'var(--accent)' : 'var(--glass-border)',
-      position: 'relative', transition: 'background 0.2s', flexShrink: 0
+      position: 'relative', transition: `background var(--motion-fast) var(--ease-standard)`, flexShrink: 0
     }}
   >
-    <span style={{
+    <span aria-hidden="true" style={{
       position: 'absolute', top: '3px', width: '18px', height: '18px',
-      borderRadius: '50%', background: '#fff',
-      left: on ? '23px' : '3px', transition: 'left 0.2s'
+      borderRadius: 'var(--radius-full)', background: 'var(--text-primary)',
+      left: on ? '23px' : '3px', transition: `left var(--motion-fast) var(--ease-standard)`
     }} />
   </button>
 );
@@ -114,6 +147,25 @@ const Toggle = ({ on, onChange }) => (
 export default function SettingsButtons() {
   const searchParams = useSearchParams();
   const activeAccountId = searchParams.get("account") || "";
+
+  // Same deterministic theme contract as the inbox sidebar: dark on the server,
+  // stored preference applied after hydration.
+  const [isDarkMode, setIsDarkMode] = useState(true);
+  useEffect(() => {
+    const stored = localStorage.getItem("theme");
+    if (stored === "light" || stored === "dark") {
+      queueMicrotask(() => setIsDarkMode(stored !== "light"));
+    }
+  }, []);
+  useEffect(() => {
+    if (!isDarkMode) {
+      document.body.classList.add('light-mode');
+      localStorage.setItem("theme", "light");
+    } else {
+      document.body.classList.remove('light-mode');
+      localStorage.setItem("theme", "dark");
+    }
+  }, [isDarkMode]);
 
   const [rules, setRules] = useState([]);
   const [loadingRules, setLoadingRules] = useState(true);
@@ -296,7 +348,7 @@ export default function SettingsButtons() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: `${preset.emoji} ${preset.name}`,
+          name: preset.name,
           query: preset.query,
           labelName: preset.labelName,
           archive: preset.archive,
@@ -391,10 +443,10 @@ export default function SettingsButtons() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ signature })
       });
-      setSignatureStatus("Saved ✅");
+      setSignatureStatus("Saved");
       setTimeout(() => setSignatureStatus("Save"), 3000);
     } catch {
-      setSignatureStatus("Error ❌");
+      setSignatureStatus("Error");
       setTimeout(() => setSignatureStatus("Save"), 3000);
     }
   };
@@ -409,7 +461,7 @@ export default function SettingsButtons() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed");
-      setAliasStatus("Saved — select it from the composer's From list ✅");
+      setAliasStatus("Saved — select it from the composer's From list");
       setAliasName(""); setAliasEmail("");
       loadAliases(aliasAccountId);
       setTimeout(() => setAliasStatus("Add Alias"), 5000);
@@ -433,7 +485,7 @@ export default function SettingsButtons() {
       setCredentials(prev => [data.credential, ...prev]);
       setAliasCredentialId(data.credential.id);
       setSmtpForm({ label: "", host: "", port: "465", secure: true, authUser: "", secret: "" });
-      setSmtpStatus("Saved — secret encrypted ✅");
+      setSmtpStatus("Saved — secret encrypted");
       setTimeout(() => setSmtpStatus("Save SMTP credential"), 5000);
     } catch (e) {
       setSmtpStatus(`Error: ${e.message}`);
@@ -446,6 +498,20 @@ export default function SettingsButtons() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '32px', maxWidth: '860px' }}>
+
+      {/* Theme toggle — same localStorage contract as the inbox sidebar. */}
+      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <button
+          type="button"
+          onClick={() => setIsDarkMode(v => !v)}
+          aria-label={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
+          aria-pressed={!isDarkMode}
+          title={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
+          style={{ width: '32px', height: '32px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', cursor: 'pointer', padding: 0 }}
+        >
+          {isDarkMode ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
+      </div>
 
       {/* ── Section 1: Preset Categories ── */}
       <section className="glass-panel" style={{ padding: '32px' }}>
@@ -460,22 +526,24 @@ export default function SettingsButtons() {
               <div key={preset.labelName} style={{
                 display: 'flex', alignItems: 'flex-start', gap: '14px',
                 padding: '16px', borderRadius: '12px',
-                background: active ? 'rgba(99,102,241,0.08)' : 'var(--glass-bg)',
-                border: `1px solid ${active ? 'rgba(99,102,241,0.35)' : 'var(--glass-border)'}`,
+                background: active ? 'var(--accent-soft)' : 'var(--glass-bg)',
+                border: `1px solid ${active ? 'var(--accent-border)' : 'var(--glass-border)'}`,
                 transition: 'all 0.2s'
               }}>
-                <span style={{ fontSize: '1.6rem', lineHeight: 1 }}>{preset.emoji}</span>
+                <span aria-hidden="true" style={{ width: '36px', height: '36px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--radius-md)', background: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                  <preset.Icon size={18} />
+                </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: '0.95rem', marginBottom: '4px' }}>{preset.name}</div>
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '10px', lineHeight: '1.4' }}>{preset.desc}</div>
                   {active && (
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                      {preset.archive && <span style={{ fontSize: '0.72rem', background: 'rgba(99,102,241,0.15)', color: 'var(--accent)', borderRadius: '4px', padding: '2px 7px' }}>Auto-archive</span>}
-                      {preset.markRead && <span style={{ fontSize: '0.72rem', background: 'rgba(99,102,241,0.15)', color: 'var(--accent)', borderRadius: '4px', padding: '2px 7px' }}>Mark read</span>}
+                      {preset.archive && <span style={{ fontSize: '0.72rem', background: 'var(--accent-soft)', color: 'var(--accent)', borderRadius: 'var(--radius-sm)', padding: '2px 7px' }}>Auto-archive</span>}
+                      {preset.markRead && <span style={{ fontSize: '0.72rem', background: 'var(--accent-soft)', color: 'var(--accent)', borderRadius: 'var(--radius-sm)', padding: '2px 7px' }}>Mark read</span>}
                     </div>
                   )}
                 </div>
-                <Toggle on={active} onChange={() => togglePreset(preset)} />
+                <Toggle on={active} onChange={() => togglePreset(preset)} label={`${active ? 'Disable' : 'Enable'} ${preset.name}`} />
               </div>
             );
           })}
@@ -494,7 +562,7 @@ export default function SettingsButtons() {
             className="btn-primary"
             style={{ padding: '8px 20px', fontSize: '0.9rem', whiteSpace: 'nowrap' }}
           >
-            + Add Rule
+            <Plus size={15} /> Add Rule
           </button>
         </div>
 
@@ -536,7 +604,7 @@ export default function SettingsButtons() {
                   Has attachment
                 </label>
                 {(customFrom || customTo || customSubject || customKeywords || customHasAttachment) && (
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', background: 'rgba(0,0,0,0.15)', borderRadius: '6px', padding: '8px 12px', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', background: 'var(--surface-hover)', borderRadius: 'var(--radius-sm)', padding: '8px 12px', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                     Query: {buildCustomQuery()}
                   </div>
                 )}
@@ -544,23 +612,23 @@ export default function SettingsButtons() {
             ) : (
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                  Raw Gmail query — <a href="https://support.google.com/mail/answer/7190" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>syntax guide ↗</a>
+                  Raw Gmail query — <a href="https://support.google.com/mail/answer/7190" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>syntax guide <ArrowRight size={12} /></a>
                 </label>
                 <input value={customRawQuery} onChange={e => setCustomRawQuery(e.target.value)} placeholder='from:client@company.com OR subject:"project update"' style={inputStyle} />
               </div>
             )}
 
-            <button type="button" onClick={() => setShowAdvancedQuery(v => !v)} style={{ alignSelf: 'flex-start', background: 'none', border: 'none', color: 'var(--accent)', fontSize: '0.82rem', cursor: 'pointer', padding: 0 }}>
-              {showAdvancedQuery ? '← Use condition builder' : 'Advanced: write raw query →'}
+            <button type="button" onClick={() => setShowAdvancedQuery(v => !v)} style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'none', border: 'none', color: 'var(--accent)', fontSize: '0.82rem', cursor: 'pointer', padding: 0 }}>
+              {showAdvancedQuery ? <><ChevronLeft size={13} /> Use condition builder</> : <>Advanced: write raw query <ArrowRight size={13} /></>}
             </button>
 
             <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', cursor: 'pointer' }}>
-                <Toggle on={customArchive} onChange={() => setCustomArchive(v => !v)} />
+                <Toggle on={customArchive} onChange={() => setCustomArchive(v => !v)} label="Archive matching mail" />
                 Archive (remove from inbox)
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', cursor: 'pointer' }}>
-                <Toggle on={customMarkRead} onChange={() => setCustomMarkRead(v => !v)} />
+                <Toggle on={customMarkRead} onChange={() => setCustomMarkRead(v => !v)} label="Mark matching mail as read" />
                 Mark as read
               </label>
             </div>
@@ -582,8 +650,8 @@ export default function SettingsButtons() {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {customRules.map(rule => (
-              <div key={rule.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 16px', borderRadius: '10px', background: rule.enabled ? 'rgba(99,102,241,0.06)' : 'var(--glass-bg)', border: `1px solid ${rule.enabled ? 'rgba(99,102,241,0.2)' : 'var(--glass-border)'}` }}>
-                <Toggle on={rule.enabled} onChange={async () => {
+              <div key={rule.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 16px', borderRadius: 'var(--radius-md)', background: rule.enabled ? 'var(--accent-soft)' : 'var(--glass-bg)', border: `1px solid ${rule.enabled ? 'var(--accent-border)' : 'var(--glass-border)'}` }}>
+                <Toggle on={rule.enabled} label={`${rule.enabled ? 'Disable' : 'Enable'} ${rule.name}`} onChange={async () => {
                   const res = await fetch("/api/gmail/rules", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: rule.id, enabled: !rule.enabled }) });
                   const data = await res.json();
                   setRules(prev => prev.map(r => r.id === rule.id ? data.rule : r));
@@ -595,7 +663,7 @@ export default function SettingsButtons() {
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', background: 'var(--glass-border)', borderRadius: '4px', padding: '2px 8px', whiteSpace: 'nowrap' }}>{rule.labelName}</span>
                 {rule.archive && <span style={{ fontSize: '0.72rem', color: 'var(--accent)' }}>archive</span>}
                 {rule.markRead && <span style={{ fontSize: '0.72rem', color: 'var(--accent)' }}>mark read</span>}
-                <button onClick={() => deleteRule(rule.id)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '1rem', padding: '0 4px', flexShrink: 0 }} title="Delete rule">✕</button>
+                <button onClick={() => deleteRule(rule.id)} aria-label={`Delete rule ${rule.name}`} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '4px', flexShrink: 0, display: 'inline-flex' }} title="Delete rule"><X size={16} /></button>
               </div>
             ))}
           </div>
@@ -624,14 +692,14 @@ export default function SettingsButtons() {
         )}
 
         {auditDone && (
-          <div style={{ marginBottom: '20px', padding: '14px 18px', borderRadius: '10px', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', fontSize: '0.95rem' }}>
-            ✅ Audit complete — <strong>{auditTotal.toLocaleString()}</strong> email{auditTotal !== 1 ? 's' : ''} organised across {enabledCount} rule{enabledCount !== 1 ? 's' : ''}.
+          <div role="status" style={{ marginBottom: '20px', padding: '14px 18px', borderRadius: 'var(--radius-md)', background: 'var(--success-soft)', border: '1px solid var(--success)', color: 'var(--success)', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CheckCircle2 size={16} /> Audit complete — <strong>{auditTotal.toLocaleString()}</strong> email{auditTotal !== 1 ? 's' : ''} organised across {enabledCount} rule{enabledCount !== 1 ? 's' : ''}.
           </div>
         )}
 
         {auditError && (
-          <div style={{ marginBottom: '20px', padding: '14px 18px', borderRadius: '10px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', fontSize: '0.9rem', color: '#ef4444' }}>
-            ❌ {auditError}
+          <div role="alert" style={{ marginBottom: '20px', padding: '14px 18px', borderRadius: 'var(--radius-md)', background: 'var(--danger-soft)', border: '1px solid var(--danger)', fontSize: '0.9rem', color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <XCircle size={16} /> {auditError}
           </div>
         )}
 
@@ -639,9 +707,10 @@ export default function SettingsButtons() {
           onClick={runAudit}
           disabled={auditRunning || enabledCount === 0}
           className="btn-primary"
-          style={{ background: '#16a766', opacity: (auditRunning || enabledCount === 0) ? 0.6 : 1 }}
+          style={{ background: 'var(--success)', color: 'var(--on-accent)', opacity: (auditRunning || enabledCount === 0) ? 0.6 : 1 }}
         >
-          {auditRunning ? `Processing… (${auditTotal.toLocaleString()} done)` : '▶ Run Audit Now'}
+          <Play size={15} />
+          {auditRunning ? `Processing… (${auditTotal.toLocaleString()} done)` : 'Run Audit Now'}
         </button>
         {enabledCount === 0 && <p style={{ marginTop: '10px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Enable at least one category or custom rule first.</p>}
       </section>
@@ -656,7 +725,9 @@ export default function SettingsButtons() {
               {[['bold','B'],['italic','I'],['underline','U']].map(([cmd, label]) => (
                 <button key={cmd} type="button"
                   onMouseDown={e => { e.preventDefault(); signatureEditor?.chain().focus()[`toggle${cmd.charAt(0).toUpperCase()+cmd.slice(1)}`]().run(); }}
-                  style={{ background: signatureEditor?.isActive(cmd) ? 'var(--accent)' : 'transparent', color: signatureEditor?.isActive(cmd) ? '#fff' : 'var(--text-primary)', border: '1px solid var(--glass-border)', borderRadius: '4px', padding: '2px 9px', cursor: 'pointer', fontWeight: 700, fontSize: '0.85rem' }}>
+                  aria-label={label}
+                  aria-pressed={!!signatureEditor?.isActive(cmd)}
+                  style={{ background: signatureEditor?.isActive(cmd) ? 'var(--accent)' : 'transparent', color: signatureEditor?.isActive(cmd) ? 'var(--on-accent)' : 'var(--text-primary)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', padding: '2px 9px', cursor: 'pointer', fontWeight: 700, fontSize: '0.85rem' }}>
                   {label}
                 </button>
               ))}
@@ -664,6 +735,7 @@ export default function SettingsButtons() {
             <EditorContent editor={signatureEditor} />
           </div>
           <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 24px' }}>
+            <StatusIcon status={signatureStatus} />
             {signatureStatus}
           </button>
         </form>
@@ -709,6 +781,7 @@ export default function SettingsButtons() {
             </div>
           )}
           <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 24px' }} disabled={aliasStatus === "Adding…" || accounts.length === 0}>
+            <StatusIcon status={aliasStatus} />
             {aliasStatus}
           </button>
         </form>
@@ -741,6 +814,7 @@ export default function SettingsButtons() {
               </p>
             </div>
             <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 24px' }} disabled={smtpStatus === "Saving…"}>
+              <StatusIcon status={smtpStatus} />
               {smtpStatus}
             </button>
           </form>

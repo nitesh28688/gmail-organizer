@@ -40,6 +40,7 @@ Use these via the `subagent` tool:
 | `security-auditor` | Auth, authorization, token handling, API route security (read-only) |
 | `ui-designer` | Layout, components, design system and revamp proposals (read-only) |
 | `nextjs-16-guide` | Local Next 16 docs, deprecations, build/lint compatibility (read-only) |
+| `ux-auditor` | Full UI/UX and interaction audit against the classier-design goal (read-only) |
 | `revamp-builder` | Implementing approved changes with lint/build and doc gates |
 
 Keep this file, `CLAUDE.md`, `README.md`, and the `cli/` docs accurate as the project changes.

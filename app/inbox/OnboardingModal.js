@@ -2,25 +2,33 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import {
+  ClipboardList,
+  Sparkles,
+  CheckCheck,
+  CalendarClock,
+  MailOpen,
+  ArrowRight,
+} from "../../components/Icons.js";
 
 const FEATURES = [
   {
-    icon: "🗂️",
+    Icon: ClipboardList,
     title: "Auto-organise your inbox",
     desc: "Choose categories like Finance, Newsletters, or Orders — Linear Mail labels and archives them across your entire history."
   },
   {
-    icon: "✨",
+    Icon: Sparkles,
     title: "AI that actually helps",
     desc: "Summarise any email in one click, get smart reply suggestions, or rewrite your drafts with the AI toolbar."
   },
   {
-    icon: "✓✓",
+    Icon: CheckCheck,
     title: "Know when your email is read",
     desc: "Every email you send gets a read receipt. See double-ticks and exact open times right in your Sent folder."
   },
   {
-    icon: "⏰",
+    Icon: CalendarClock,
     title: "Send later & snooze",
     desc: "Schedule emails for the right moment, or snooze anything to reappear tomorrow morning or next week."
   },
@@ -87,7 +95,7 @@ export default function OnboardingModal() {
   return (
     <div role="presentation" style={{
       position: "fixed", inset: 0, zIndex: 'var(--z-modal)',
-      background: "rgba(0,0,0,0.6)", backdropFilter: "blur(6px)",
+      background: "var(--glass-bg)", backdropFilter: "blur(6px)",
       display: "flex", alignItems: "center", justifyContent: "center",
       padding: "24px"
     }}>
@@ -110,7 +118,9 @@ export default function OnboardingModal() {
       >
         {/* Header */}
         <div style={{ textAlign: "center" }}>
-          <div aria-hidden="true" style={{ fontSize: "2.4rem", marginBottom: "12px" }}>✉️</div>
+          <div aria-hidden="true" style={{ width: "56px", height: "56px", margin: "0 auto 12px", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius-full)", background: "var(--accent-soft)", color: "var(--accent)" }}>
+            <MailOpen size={30} />
+          </div>
           <h2 id="lm-onboarding-title" style={{ fontSize: "1.6rem", fontWeight: 700, margin: 0, marginBottom: "8px" }}>
             Welcome to Linear Mail
           </h2>
@@ -122,19 +132,19 @@ export default function OnboardingModal() {
 
         {/* Features */}
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          {FEATURES.map(f => (
-            <div key={f.title} style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
+          {FEATURES.map(({ Icon, title, desc }) => (
+            <div key={title} style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
               <span aria-hidden="true" style={{
-                fontSize: "1.4rem", lineHeight: 1,
+                lineHeight: 1,
                 width: "40px", height: "40px", flexShrink: 0,
                 display: "flex", alignItems: "center", justifyContent: "center",
-                background: "var(--accent-soft)", borderRadius: "var(--radius-lg)"
+                background: "var(--accent-soft)", color: "var(--accent)", borderRadius: "var(--radius-lg)"
               }}>
-                {f.icon}
+                <Icon size={20} />
               </span>
               <div>
-                <div style={{ fontWeight: 600, fontSize: "0.95rem", marginBottom: "3px" }}>{f.title}</div>
-                <div style={{ fontSize: "0.85rem", color: "var(--text-secondary)", lineHeight: "1.5" }}>{f.desc}</div>
+                <div style={{ fontWeight: 600, fontSize: "0.95rem", marginBottom: "3px" }}>{title}</div>
+                <div style={{ fontSize: "0.85rem", color: "var(--text-secondary)", lineHeight: "1.5" }}>{desc}</div>
               </div>
             </div>
           ))}
@@ -148,7 +158,7 @@ export default function OnboardingModal() {
             className="btn-primary"
             style={{ width: "100%", padding: "14px", fontSize: "1rem" }}
           >
-            Set up my categories →
+            Set up my categories <ArrowRight size={16} />
           </button>
           <button
             type="button"

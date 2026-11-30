@@ -2,6 +2,16 @@
 
 import { useId, useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import {
+  Search,
+  Mail,
+  MailOpen,
+  PencilSquare,
+  Inbox,
+  Settings,
+  User,
+  AlertTriangle,
+} from "../../components/Icons.js";
 
 const DEBOUNCE_MS = 250;
 const MIN_SEARCH_INTERVAL_MS = 250;
@@ -77,8 +87,10 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
     }
   }, [isOpen]);
 
-  // Debounced Gmail search. Abort any in-flight request when the query changes
-  // and never issue more than one request per 250ms.
+  // Debounced lightweight search via /api/search (bounded metadata fetches, at
+  // most 8 results). Abort any in-flight request when the query changes and
+  // never issue more than one request per 250ms — using /api/gmail/messages
+  // here would burn the 50-message inbox quota on every keystroke.
   useEffect(() => {
     if (!isOpen) return undefined;
     const trimmed = query.trim();
@@ -97,7 +109,7 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
       const controller = new AbortController();
       abortRef.current = controller;
       lastSearchAtRef.current = Date.now();
-      fetch(`/api/gmail/messages?q=${encodeURIComponent(trimmed)}&accountId=${encodeURIComponent(activeAccountId || "")}`, { signal: controller.signal })
+      fetch(`/api/search?q=${encodeURIComponent(trimmed)}&accountId=${encodeURIComponent(activeAccountId || "")}`, { signal: controller.signal })
         .then(res => {
           if (!res.ok) throw new Error(`Search failed (${res.status})`);
           return res.json();
@@ -125,12 +137,13 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
   }, [query, isOpen, activeAccountId]);
 
   const actions = [
-    { id: "compose", label: "✍️ Compose Email", action: () => window.dispatchEvent(new Event("openCompose")) },
-    { id: "unified", label: "📥 Unified Inbox", action: () => onSelectAccount("unified") },
-    { id: "settings", label: "⚙️ Settings", action: () => router.push(`/settings?account=${activeAccountId}`) },
+    { id: "compose", label: "Compose Email", Icon: PencilSquare, action: () => window.dispatchEvent(new Event("openCompose")) },
+    { id: "unified", label: "Unified Inbox", Icon: Inbox, action: () => onSelectAccount("unified") },
+    { id: "settings", label: "Settings", Icon: Settings, action: () => router.push(`/settings?account=${activeAccountId}`) },
     ...accounts.map(acc => ({
       id: acc.id,
-      label: `👤 Switch to ${acc.email}`,
+      label: `Switch to ${acc.email}`,
+      Icon: User,
       action: () => onSelectAccount(acc.id)
     }))
   ].filter(a => a.label.toLowerCase().includes(query.trim().toLowerCase()));
@@ -139,12 +152,14 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
     key: `command-${action.id}`,
     kind: "command",
     label: action.label,
+    Icon: action.Icon,
     run: action.action,
   }));
   const emailOptions = emails.map(email => ({
     key: `email-${email.id}`,
     kind: "email",
     email,
+    Icon: Mail,
   }));
   const options = [...commandOptions, ...emailOptions];
   const safeIndex = options.length ? Math.min(selectedIndex, options.length - 1) : -1;
@@ -189,6 +204,7 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
     color: idx === safeIndex ? 'var(--on-accent)' : 'var(--text-primary)',
     display: 'flex',
     alignItems: 'center',
+    gap: '10px',
     minWidth: 0,
   });
   const sectionHeaderStyle = {
@@ -203,6 +219,9 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
     padding: '10px 16px',
     color: 'var(--text-secondary)',
     fontSize: '0.85rem',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
   };
 
   const renderOption = (option, idx) => (
@@ -215,10 +234,11 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
       onMouseEnter={() => setSelectedIndex(idx)}
       style={optionStyle(idx)}
     >
+      <option.Icon size={15} />
       {option.kind === "email" ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, overflow: 'hidden' }}>
           <span style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            ✉️ {option.email.subject}
+            {option.email.subject}
           </span>
           <span style={{ fontSize: '0.78rem', opacity: 0.85, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {option.email.from}
@@ -241,7 +261,7 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
       onClick={closePalette}
       style={{
         position: 'fixed', inset: 0,
-        background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)',
+        background: 'var(--glass-bg)', backdropFilter: 'blur(4px)',
         display: 'flex', justifyContent: 'center', paddingTop: '15vh',
         zIndex: 'var(--z-palette)'
       }}
@@ -262,7 +282,7 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
         onClick={e => e.stopPropagation()}
       >
         <div style={{ padding: '16px', borderBottom: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center' }}>
-          <span aria-hidden="true" style={{ marginRight: '12px', opacity: 0.5 }}>🔍</span>
+          <Search size={18} aria-hidden="true" style={{ marginRight: '12px', opacity: 0.5, flexShrink: 0 }} />
           <input
             ref={inputRef}
             value={query}
@@ -304,13 +324,13 @@ export default function CmdKPalette({ activeAccountId, onSelectAccount, onOpenEm
             <div role="group" aria-label="Emails">
               <div role="presentation" style={sectionHeaderStyle}>Emails</div>
               {emailOptions.map((option, idx) => renderOption(option, commandOptions.length + idx))}
-              {isSearching && <div role="status" style={statusStyle}>Searching…</div>}
-              {searchStatus === "error" && <div role="alert" style={statusStyle}>Email search failed. Commands are still available.</div>}
-              {searchStatus === "done" && emailOptions.length === 0 && <div role="status" style={statusStyle}>No emails found</div>}
+              {isSearching && <div role="status" style={statusStyle}><Search size={14} /> Searching…</div>}
+              {searchStatus === "error" && <div role="alert" style={statusStyle}><AlertTriangle size={14} /> Email search failed. Commands are still available.</div>}
+              {searchStatus === "done" && emailOptions.length === 0 && <div role="status" style={statusStyle}><MailOpen size={14} /> No emails found</div>}
             </div>
           )}
           {!hasQuery && commandOptions.length === 0 && (
-            <div role="status" style={{ padding: '16px', color: 'var(--text-secondary)', textAlign: 'center' }}>No commands found</div>
+            <div role="status" style={{ padding: '16px', color: 'var(--text-secondary)', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}><Search size={14} /> No commands found</div>
           )}
         </div>
       </div>

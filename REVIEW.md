@@ -153,6 +153,17 @@ Gates that still apply: no paid signup/Workspace purchase without a fresh decisi
 
 ---
 
+## 4A. Linear Console integration readiness (assessed 2026-11-30)
+
+The owner wants Linear Mail usable from inside `C:\Users\mulch\Downloads\Projects\linear-console`. **Not ready yet.** Measured facts:
+
+- Linear Console is a **separate Next.js application** with its own `next-auth@4.24.15` dependency (`linear-console/package.json:28`) and its own session/user tables. Linear Mail has its own Google OAuth session (`app/api/auth/[...nextauth]/route.js`) and its own `User`/`Account` Prisma models. There is currently **no shared identity or signed embed token**.
+- Vercel reports `deploymentProtection: ["vercel_authentication"]` on every Linear Mail deployment. An iframe from the Console origin would hit Vercel's access gate unless a documented bypass/allowlist is configured.
+- Linear Mail's Next config has no `frame-ancestors` policy and its OAuth `redirect_uri` is bound to `https://mail.linearventures.in/api/auth/callback/google`; an embedded origin needs an explicit, verified flow.
+- The UI is a full-page three-panel app with its own sidebar/header. Embedding needs an **embedded mode** (hide outer chrome, fit the Console panel, avoid nested scroll) — the current compact-sidebar/full-reader work is a prerequisite, not the integration itself.
+
+Required before embedding: (1) finish the UX/correctness work below, (2) choose an auth bridge (signed short-lived embed token or shared OAuth client + allowlisted email), (3) configure Vercel deployment protection / `frame-ancestors` for the Console origin, (4) add `?embed=1` layout mode and postMessage height/navigation contract, (5) verify in the real Edge profile from inside the Console. Do not start the integration until these are done.
+
 ## 5. Decisions still needed from the owner
 
 1. SMTP provider for third-party aliases (Zoho Mail Free has SMTP but no IMAP; Workspace Base is a paid owner action). Which account+alias pairs use it?

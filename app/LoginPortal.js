@@ -3,35 +3,44 @@
 import { signIn } from "next-auth/react";
 import { useState } from "react";
 import Link from "next/link";
+import {
+  ClipboardList,
+  Sparkles,
+  CheckCheck,
+  CalendarClock,
+  Smartphone,
+  Lock,
+  ArrowRight,
+} from "../components/Icons.js";
 
 const FEATURES = [
   {
-    icon: "🗂️",
+    Icon: ClipboardList,
     title: "Auto-organise your inbox",
     desc: "Choose from 10 preset categories — Finance, Newsletters, Orders, Social and more. Linear Mail labels and archives them across your entire email history in minutes."
   },
   {
-    icon: "✨",
+    Icon: Sparkles,
     title: "AI that actually reads your email",
     desc: "Summarise any thread in one click. Get smart reply suggestions. Rewrite your drafts with an inline AI toolbar. Powered by Google Gemini."
   },
   {
-    icon: "✓✓",
+    Icon: CheckCheck,
     title: "Know when your email is read",
     desc: "Every email you send gets a silent read receipt. See double-ticks and exact open timestamps right in your Sent folder — no extensions required."
   },
   {
-    icon: "⏰",
+    Icon: CalendarClock,
     title: "Send later & snooze anything",
     desc: "Schedule emails to send at the right moment. Snooze threads to reappear tomorrow morning, later today, or next week — then forget about them."
   },
   {
-    icon: "📱",
+    Icon: Smartphone,
     title: "Works on every device",
     desc: "A fully responsive interface built for desktop and mobile. Swipe to go back, tap-friendly action buttons, and a collapsible sidebar that stays out of your way."
   },
   {
-    icon: "🔒",
+    Icon: Lock,
     title: "Your email stays yours",
     desc: "Linear Mail never stores your email content. Everything is fetched from Gmail in real time and displayed directly to you — nothing sits on our servers."
   },
@@ -177,8 +186,8 @@ export default function LoginPortal() {
           gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
           gap: '20px',
         }}>
-          {FEATURES.map(f => (
-            <div key={f.title} style={{
+          {FEATURES.map(({ Icon, title, desc }) => (
+            <div key={title} style={{
               padding: '28px',
               background: 'var(--glass-bg)',
               border: '1px solid var(--glass-border)',
@@ -188,12 +197,14 @@ export default function LoginPortal() {
               onMouseOver={e => e.currentTarget.style.borderColor = 'var(--accent-border)'}
               onMouseOut={e => e.currentTarget.style.borderColor = 'var(--glass-border)'}
             >
-              <div aria-hidden="true" style={{ fontSize: '1.8rem', marginBottom: '16px' }}>{f.icon}</div>
+              <div aria-hidden="true" style={{ width: '44px', height: '44px', marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--radius-lg)', background: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                <Icon size={22} />
+              </div>
               <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '10px', color: 'var(--text-primary)' }}>
-                {f.title}
+                {title}
               </h3>
               <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6, margin: 0 }}>
-                {f.desc}
+                {desc}
               </p>
             </div>
           ))}
@@ -232,7 +243,7 @@ export default function LoginPortal() {
             onMouseOver={e => e.currentTarget.style.background = 'var(--accent-hover)'}
             onMouseOut={e => e.currentTarget.style.background = 'var(--accent)'}
           >
-            Get started free →
+            Get started free <ArrowRight size={16} />
           </button>
         </div>
       </section>
