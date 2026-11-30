@@ -28,7 +28,7 @@ Copy this whole file as the first message of the new Linear Mail session. It is 
 - Measured gates before this work: `npm test` 7/7, `npm run lint` 0 errors / 9 warnings, `npx next build` passes (~49 pages). Every change must keep these green.
 
 ### Mail path — working, freeze it
-- **Owner confirmed: Send As works now, tested.** Do not redesign it. Add regression tests instead.
+- **CORRECTION 2026-12-01:** "Send As works now, tested" was true at the time, but Google retires third-party Send-as in January 2027 and custom `From:` via `smtp.gmail.com` is now an open risk (see `REVIEW.md` §4E and the migration plan `:45`, `:190`). Keep `resolveIdentity` / `type: "SMTP"` / `sendViaSmtp` behaviourally unchanged — the send path is relay-ready. What must change is the **credential** (swap Gmail auth for a verified domain SMTP relay) and an alias re-link control; that is owner-gated on provider choice + DNS verification. Add regression tests around the existing path meanwhile.
 - `Alias` is the source of truth. `type` is `GMAIL_HOSTED` or `SMTP`; `SmtpCredential` stores `secretCiphertext` encrypted AES-256-GCM via `lib/smtp-crypto.js` with a base64 32-byte `SMTP_CREDENTIAL_KEY`.
 - `lib/gmail.js:660 resolveIdentity()` resolves From **server-side** from `(userId, accountId, aliasId, active)` — no caller-supplied From. `type === "SMTP"` routes to `sendViaSmtp()` (nodemailer, bounded timeouts, BCC-self for a real Sent copy, `SentMessage` row). Everything else uses Gmail API `users.messages.send`.
 - `app/api/gmail/send/route.js` rejects any payload containing `from`, rate-limits 20/min, appends a tracking pixel.

@@ -194,9 +194,38 @@ The owner wants Linear Mail usable from inside `C:\Users\mulch\Downloads\Project
 
 Required before embedding: (1) finish the UX/correctness work below, (2) choose an auth bridge (signed short-lived embed token or shared OAuth client + allowlisted email), (3) configure Vercel deployment protection / `frame-ancestors` for the Console origin, (4) add `?embed=1` layout mode and postMessage height/navigation contract, (5) verify in the real Edge profile from inside the Console. Do not start the integration until these are done.
 
+## 4E. SMTP relay decision proposal (2026-12-01) — owner input requested
+
+**Why now.** The 7 domain aliases send via SMTP, but the credential still authenticates as `nanoliss.in@gmail.com` at `smtp.gmail.com:465`. Custom `From:` works today because those addresses are still verified Send-as entries. Google retires third-party Send-as in January 2027 and will likely reject/rewrite the custom `From:`. The migration plan flags this as an open question (`:45`, `:190`); a Google search assistant independently predicts the same failure. This proposal is for the **code-ready swap**, not a change to the authoritative doc.
+
+**What a relay actually gives us.** Relays have no "Send as" setting — that is a Gmail concept. You verify domain ownership, authenticate, and set `From:` in the message. Linear Mail already does exactly that via nodemailer in `sendViaSmtp()`. **Use the provider's SMTP relay mode, not its REST API**, so no send-path code changes. Inbound mail is unaffected: Cloudflare Email Routing still forwards it into Gmail; Gmail storage is not going away. Outbound copies remain local `SentMessage` + BCC-self.
+
+**Current public free tiers (measured by web search 2026-12-01; verify again at signup):**
+
+| | Resend | SMTP2GO |
+|---|---|---|
+| Verified domains on free | **3** (we need 2: `linearventures.in`, `nanoliss.com`) | up to 5 sender domains |
+| Monthly quota | ~3,000/mo, 100/day | ~1,000/mo, 200/day (25/hr until domain verified) |
+| SMTP relay | Yes | Yes |
+| Cost | $0 | $0 |
+| Caveat | **Retired by owner decision** (plan `:156`, spam placement at this volume) — choosing it again is a fresh decision | Lower quota; 25/hr until verification |
+
+**Recommendation:** Resend SMTP relay — 3 free domains covers both, higher quota, and the existing nodemailer path needs no change. If the owner prefers not to revisit the retired decision, SMTP2GO is the fallback but its 1,000/mo is tight for real mailboxes. Workspace Base (₹99/user/mo) remains the paid fallback in plan Phase 3. **No signup, DNS or MX change by the assistant.**
+
+**Exact steps once the owner chooses a provider:**
+1. Owner signs up and verifies **both** domains. This means adding the provider's DNS records (TXT verification + SPF/DKIM) in Cloudflare — **owner-controlled DNS change**, present the exact records, do not execute.
+2. Add a new SMTP credential in Settings → From identities & SMTP (provider preset or Custom; paste host/port/username/secret). Secret is AES-256-GCM encrypted, never displayed.
+3. **Code gap:** there is currently no alias-edit control — only Add. Either (a) delete and re-add each of the 7 aliases against the new credential, or (b) build an edit/re-link control first (preferred; small change to `app/api/gmail/alias/route.js` + Settings UI). Leave `nanoliss.in@gmail.com` as `GMAIL_HOSTED` on the Gmail API.
+4. Controlled send from `support@linearventures.in` to an owner-controlled address; assert the `From:` header is exactly `Linear Ventures Support <support@linearventures.in>`, that a `SentMessage` row appears in SMTP Sent, and that the BCC copy lands in Gmail.
+5. Update `REVIEW.md`, `AGENTS.md` and the authoritative plan with the new truth; revoke the old Gmail SMTP credential once the new path is proven.
+
+**Embed plan interaction:** the Console-embed work in `LINEAR-MAIL-EMBED-PROMPT.md` is still worth doing — auth bridge, `?embed=1` layout, tenant isolation and `frame-ancestors` are independent of which SMTP server sends mail. What changes is the note at `:31` ("Send As works now, tested — do not redesign it"): that referred to the *current* Gmail-backed behaviour. The embed capability survives as relay-based custom `From:`. For **tenant** sending, each tenant's domain must be verified in a relay account (free tiers cover only our 2 domains) — that is a separate owner decision; start with read-only embed + owner-controlled sends if needed.
+
+---
+
 ## 5. Decisions still needed from the owner
 
-1. SMTP provider for third-party aliases (Zoho Mail Free has SMTP but no IMAP; Workspace Base is a paid owner action). Which account+alias pairs use it?
+1. SMTP provider for third-party aliases (Zoho Mail Free has SMTP but no IMAP; Workspace Base is a paid owner action). Which account+alias pairs use it? **See §4E for the Resend vs SMTP2GO proposal.**
 2. Live account/alias inventory in the deployed instance — cannot be derived locally (local DB URL is unusable); the four CLI scripts are not a proven complete population.
 3. Where the SMTP encryption key lives and who owns rotation (location only, never in chat).
 4. Sent-folder behaviour for SMTP aliases (no Gmail Sent copy vs BCC-self vs IMAP APPEND) and draft storage for those identities.
