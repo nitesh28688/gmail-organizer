@@ -365,7 +365,24 @@ export default function SidebarClient({ userEmail }) {
           onMouseOver={(e) => e.currentTarget.style.background = 'var(--glass-border)'}
           onMouseOut={(e) => e.currentTarget.style.background = 'var(--glass-bg)'}
         >
-          🚪 Sign Out
+          🔌 Disconnect this account
+        </button>
+        <button
+          onClick={() => signOut()}
+          aria-label="Sign out of Linear Mail"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            background: 'transparent',
+            border: '1px solid var(--glass-border)',
+            color: 'var(--text-secondary)',
+            cursor: 'pointer',
+            fontSize: '0.9rem',
+          }}
+        >
+          🚪 Sign out of Linear Mail
         </button>
         <Link href={`/settings?account=${activeAccountId}`} style={{
           display: 'flex',
