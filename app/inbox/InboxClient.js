@@ -100,8 +100,9 @@ function HtmlMessage({ html, messageId, readable = true }) {
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return undefined;
-    const rootStyle = getComputedStyle(document.documentElement);
-    const token = (name) => rootStyle.getPropertyValue(name).trim();
+    // Read tokens at call time from body: light-mode overrides live on
+    // body.light-mode, and the class can change after hydration.
+    const token = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
     const observed = new Set();
 
@@ -118,8 +119,8 @@ function HtmlMessage({ html, messageId, readable = true }) {
           doc.head.appendChild(style);
         }
         const readableCss = readable
-          ? `body, div, table, td, p, span, section, font { background: transparent !important; color: ${token("--text-primary")} !important; } ` +
-            `a { color: ${token("--accent")} !important; }`
+          ? `body, div, table, td, th, p, span, section, font, li, h1, h2, h3, h4, blockquote { background: transparent !important; color: ${token("--text-primary")} !important; opacity: 1 !important; } ` +
+            `a, a span { color: ${token("--accent")} !important; }`
           : "";
         style.textContent =
           `:root { color-scheme: ${document.body.classList.contains("light-mode") ? "light" : "dark"}; } ` +
@@ -156,8 +157,18 @@ function HtmlMessage({ html, messageId, readable = true }) {
     applyTheme();
     fit();
     frame.addEventListener("load", onLoad);
+
+    // Re-apply the theme whenever the app switches light/dark, including the
+    // brief flip that happens while hydrated state catches up with the inline
+    // theme script. Without this, the iframe keeps stale dark colours on light.
+    const themeObserver = typeof MutationObserver !== "undefined"
+      ? new MutationObserver(() => { applyTheme(); fit(); })
+      : null;
+    themeObserver?.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+
     return () => {
       frame.removeEventListener("load", onLoad);
+      themeObserver?.disconnect();
       observer?.disconnect();
     };
   }, [safeHtml, readable]);
@@ -2130,12 +2141,8 @@ export default function InboxPage() {
                     data-row-index={index}
                     data-actions-open={touchRevealed ? "true" : undefined}
                     onClick={() => {
-                      // On touch-only devices the first tap reveals quick actions
-                      // instead of showing four buttons on every row.
-                      if (!touchRevealed && typeof window !== "undefined" && window.matchMedia("(hover: none)").matches) {
-                        setTouchRevealedId(email.id);
-                        return;
-                      }
+                      // A single click always opens the message. Quick actions
+                      // stay hidden until hover/focus (CSS), so no tap is lost.
                       setTouchRevealedId(null);
                       handleEmailClick(email, index);
                     }}

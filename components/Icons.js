@@ -22,6 +22,22 @@ const Svg = ({ children, size = 16, label, filled = false, ...rest }) => (
   </svg>
 );
 
+export const BrandMark = ({ size = 28, ...rest }) => (
+  <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false" {...rest}>
+    <defs>
+      <linearGradient id="lm-brand-gold" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stopColor="#e8cf8e" />
+        <stop offset="0.55" stopColor="#c5a85c" />
+        <stop offset="1" stopColor="#8f6f2e" />
+      </linearGradient>
+    </defs>
+    <rect x="2" y="2" width="60" height="60" rx="15" fill="var(--bg-surface)" stroke="url(#lm-brand-gold)" strokeWidth="2" />
+    <path d="M12 20h40a3 3 0 0 1 3 3v20a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3V23a3 3 0 0 1 3-3Z" stroke="url(#lm-brand-gold)" strokeWidth="2.5" />
+    <path d="m10 23 22 15 22-15" stroke="url(#lm-brand-gold)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+    <text x="32" y="39" fontFamily="Outfit, Inter, sans-serif" fontSize="14" fontWeight="700" fill="url(#lm-brand-gold)" textAnchor="middle">LV</text>
+  </svg>
+);
+
 export const Sun = (p) => <Svg {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></Svg>;
 export const Moon = (p) => <Svg {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" /></Svg>;
 export const ChevronDown = (p) => <Svg {...p}><path d="m6 9 6 6 6-6" /></Svg>;

@@ -11,6 +11,7 @@ import {
   Smartphone,
   Lock,
   ArrowRight,
+  BrandMark,
 } from "../components/Icons.js";
 
 const FEATURES = [
@@ -77,7 +78,7 @@ export default function LoginPortal() {
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <img src="/logo-lv.png" alt="" aria-hidden="true" style={{ width: '28px', height: '28px', objectFit: 'contain' }} onError={(e) => e.target.style.display='none'} />
+          <BrandMark size={28} />
           <span style={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '-0.02em', fontFamily: 'var(--font-display)' }}>Linear Mail</span>
         </div>
         <button

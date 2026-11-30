@@ -1,12 +1,18 @@
 {
   "name": "Linear Mail",
   "short_name": "Linear Mail",
-  "description": "A premium, custom email client and organizer.",
+  "description": "Linear Mail — a premium, private Gmail client for the Linear Ventures mailboxes.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#080808",
   "theme_color": "#080808",
   "icons": [
+    {
+      "src": "/linear-mail.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
     {
       "src": "/icon-192x192.png",
       "sizes": "192x192",

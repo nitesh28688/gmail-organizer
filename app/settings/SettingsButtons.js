@@ -580,7 +580,7 @@ export default function SettingsButtons() {
 
       {/* ── Section 1: Preset Categories ── */}
       <section id="organize-categories" className="glass-panel" style={{ padding: '32px' }}>
-        <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Organize Categories</h3>
+        <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Smart Categories</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '24px', fontSize: '0.95rem' }}>
           Toggle categories on. When you run the audit, Linear Mail labels every matching email in your inbox history and can auto-archive the noisy ones.
         </p>
@@ -741,7 +741,7 @@ export default function SettingsButtons() {
           <Tag size={20} /> Labels &amp; tags
         </h3>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginBottom: '24px', lineHeight: 1.6, maxWidth: '680px' }}>
-          Tags on messages are <strong style={{ color: 'var(--text-primary)' }}>Gmail labels</strong>, including the <code>Organizer/*</code> labels. The coloured chips on each email in the inbox are these labels, shown in Gmail&apos;s own colours. The Organize Categories and Custom Rules sections above assign them through the Gmail API; running the audit applies enabled rules to past mail.
+          Tags on messages are <strong style={{ color: 'var(--text-primary)' }}>Gmail labels</strong>, including the <code>Organizer/*</code> labels. The coloured chips on each email in the inbox are these labels, shown in Gmail&apos;s own colours. The Smart Categories and Custom Rules sections above assign them through the Gmail API; running the audit applies enabled rules to past mail.
         </p>
 
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
@@ -786,7 +786,7 @@ export default function SettingsButtons() {
             id="new-label-name"
             value={newLabelName}
             onChange={e => setNewLabelName(e.target.value)}
-            placeholder="e.g. Clients/Important or Organizer/Renewals"
+            placeholder="e.g. Clients/Important or Renewals"
             disabled={!aliasAccountId || creatingLabel}
             style={{ ...inputStyle, flex: '1 1 260px' }}
           />
@@ -813,7 +813,7 @@ export default function SettingsButtons() {
                 <li key={label.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 12px', border: '1px solid var(--glass-border)', borderRadius: '8px', background: 'var(--glass-bg)', minWidth: 0 }}>
                   <span className="lm-chip" title={label.name} style={labelChipStyle(label)}>{label.name}</span>
                   {label.name?.startsWith('Organizer/') && (
-                    <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>Organizer</span>
+                    <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>Rule</span>
                   )}
                 </li>
               ))}
@@ -822,7 +822,7 @@ export default function SettingsButtons() {
         )}
 
         <p style={{ marginTop: '20px', fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-          To assign a label to mail, use the <a href="#organize-categories" style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>Organize Categories / Custom Rules above <ArrowRight size={12} /></a>, then run the audit. Labels can be created here; renaming and deleting them is done in Gmail.
+          To assign a label to mail, use the <a href="#organize-categories" style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>Smart Categories / Custom Rules above <ArrowRight size={12} /></a>, then run the audit. Labels can be created here; renaming and deleting them is done in Gmail.
         </p>
       </section>
 

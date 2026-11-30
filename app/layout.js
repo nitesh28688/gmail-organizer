@@ -11,7 +11,7 @@ export const viewport = {
 
 export const metadata = {
   title: "Linear Mail",
-  description: "A premium, custom email client and organizer.",
+  description: "Linear Mail — a premium, private Gmail client for the Linear Ventures mailboxes.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

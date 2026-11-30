@@ -15,6 +15,7 @@ import {
   Unplug,
   LogOut,
   Settings,
+  BrandMark,
 } from "../../components/Icons.js";
 
 const railButtonStyle = {
@@ -53,6 +54,7 @@ export default function SidebarClient({ userEmail }) {
   // Always start dark on both server and client; read the stored preference
   // after hydration to avoid a React hydration mismatch (error #418).
   const [isDarkMode, setIsDarkMode] = useState(true);
+  const themeAppliedRef = useRef(false);
 
   useEffect(() => {
     const stored = localStorage.getItem("theme");
@@ -69,12 +71,19 @@ export default function SidebarClient({ userEmail }) {
   }, []);
 
   useEffect(() => {
-    if (!isDarkMode) {
-      document.body.classList.add('light-mode');
-      localStorage.setItem("theme", "light");
+    // The inline script in layout.js already applied the stored theme during
+    // SSR. With the SSR default of "dark", this effect must not strip
+    // light-mode before the state is reconciled in the microtask below.
+    if (themeAppliedRef.current) {
+      if (!isDarkMode) {
+        document.body.classList.add('light-mode');
+        localStorage.setItem("theme", "light");
+      } else {
+        document.body.classList.remove('light-mode');
+        localStorage.setItem("theme", "dark");
+      }
     } else {
-      document.body.classList.remove('light-mode');
-      localStorage.setItem("theme", "dark");
+      themeAppliedRef.current = true;
     }
   }, [isDarkMode]);
 
@@ -293,7 +302,10 @@ export default function SidebarClient({ userEmail }) {
         gap: '10px'
       }}>
         <div style={{ padding: '0 8px', height: '28px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
-          <h2 style={{ fontSize: '0.95rem', fontWeight: '700', letterSpacing: '-0.01em', margin: 0 }}>Linear Mail</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <BrandMark size={26} />
+            <h2 style={{ fontSize: '0.95rem', fontWeight: '700', letterSpacing: '-0.01em', margin: 0 }}>Linear Mail</h2>
+          </div>
           <button
             type="button"
             onClick={() => setIsDarkMode(!isDarkMode)}

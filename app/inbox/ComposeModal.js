@@ -88,13 +88,106 @@ export default function ComposeModal({
     }
   }, []);
 
+  const [geometry, setGeometry] = useState(null); // { x, y, w, h } once moved/resized
+  const interactionRef = useRef(null);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("composeGeometry");
+    if (!stored) return;
+    try {
+      const parsed = JSON.parse(stored);
+      if (Number.isFinite(parsed.x) && Number.isFinite(parsed.w)) {
+        queueMicrotask(() => setGeometry(parsed));
+      }
+    } catch {}
+  }, []);
+
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
+
+  const beginDrag = (e) => {
+    if (isInline || e.button !== 0 || !dialogRef.current) return;
+    const rect = dialogRef.current.getBoundingClientRect();
+    interactionRef.current = {
+      kind: "drag", px: e.clientX, py: e.clientY,
+      x: rect.left, y: rect.top, w: rect.width, h: rect.height,
+    };
+    e.preventDefault();
+  };
+
+  const beginResize = (e) => {
+    if (isInline || e.button !== 0 || !dialogRef.current) return;
+    const rect = dialogRef.current.getBoundingClientRect();
+    interactionRef.current = {
+      kind: "resize", px: e.clientX, py: e.clientY,
+      x: rect.left, y: rect.top, w: rect.width, h: rect.height,
+    };
+    e.preventDefault();
+  };
+
+  useEffect(() => {
+    const move = (ev) => {
+      const s = interactionRef.current;
+      if (!s) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let next;
+      if (s.kind === "drag") {
+        next = {
+          x: clamp(s.x + ev.clientX - s.px, 0, vw - s.w),
+          y: clamp(s.y + ev.clientY - s.py, 0, vh - 48),
+          w: s.w, h: s.h,
+        };
+      } else {
+        const w = clamp(s.w + ev.clientX - s.px, 420, vw - s.x - 8);
+        const h = clamp(s.h + ev.clientY - s.py, 360, vh - s.y - 8);
+        next = { x: s.x, y: s.y, w, h };
+      }
+      setGeometry(next);
+    };
+    const up = () => {
+      const s = interactionRef.current;
+      interactionRef.current = null;
+      if (s) {
+        setGeometry((current) => {
+          if (current) localStorage.setItem("composeGeometry", JSON.stringify(current));
+          return current;
+        });
+      }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    return () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+  }, []);
+
   const toggleExpanded = () => {
+    // Preset sizes reset any custom drag/resize so the toggle stays meaningful.
+    setGeometry(null);
+    localStorage.removeItem("composeGeometry");
     setExpanded(prev => {
       const next = !prev;
       localStorage.setItem("composeExpanded", next ? "expanded" : "compact");
       return next;
     });
   };
+
+  const modalShell = {
+    background: "var(--bg-surface)",
+    border: "1px solid var(--glass-border)",
+    borderRadius: "var(--radius-xl)",
+    boxShadow: "var(--shadow-lg)",
+    display: "flex",
+    flexDirection: "column",
+    zIndex: "var(--z-modal)",
+    overflow: "hidden",
+  };
+  const modalStyle = geometry
+    ? { ...modalShell, position: "fixed", left: geometry.x, top: geometry.y, width: geometry.w, height: geometry.h }
+    : expanded
+      ? { ...modalShell, position: "fixed", top: "4vh", left: 0, right: 0, margin: "0 auto", width: "min(860px, calc(100vw - 48px))", height: "92vh" }
+      : { ...modalShell, position: "fixed", bottom: "24px", right: "24px", width: "min(540px, calc(100vw - 48px))", minHeight: "480px" };
 
   // Dialog semantics: focus on open, Tab cycles inside, Escape closes and the
   // previously focused control is restored on unmount.
@@ -277,22 +370,14 @@ export default function ComposeModal({
       style={isInline ? {
         width: "100%", height: "100%", display: "flex", flexDirection: "column",
         background: "transparent", padding: "32px"
-      } : expanded ? {
-        position: "fixed", top: "4vh", left: 0, right: 0, margin: "0 auto",
-        width: "min(860px, calc(100vw - 48px))", height: "92vh",
-        background: "var(--bg-surface)", border: "1px solid var(--glass-border)",
-        borderRadius: "var(--radius-xl)", boxShadow: "var(--shadow-lg)",
-        display: "flex", flexDirection: "column", zIndex: "var(--z-modal)", overflow: "hidden"
-      } : {
-        position: "fixed", bottom: "24px", right: "24px",
-        width: "min(540px, calc(100vw - 48px))", minHeight: "480px",
-        background: "var(--bg-surface)", border: "1px solid var(--glass-border)",
-        borderRadius: "var(--radius-xl)", boxShadow: "var(--shadow-lg)",
-        display: "flex", flexDirection: "column", zIndex: "var(--z-modal)", overflow: "hidden"
-      }}
+      } : modalStyle}
     >
       <p id="compose-desc" className="sr-only">Compose a message. Press Escape or use the Close button to exit.</p>
-      <header style={{ padding: "12px 16px", borderBottom: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--glass-bg)" }}>
+      <header
+        onMouseDown={(e) => { if (!e.target.closest("button")) beginDrag(e); }}
+        title={isInline ? undefined : "Drag to move the compose window"}
+        style={{ padding: "12px 16px", borderBottom: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--glass-bg)", cursor: isInline ? "default" : "move", userSelect: "none" }}
+      >
         <h3 id="compose-title" style={{ margin: 0, fontSize: "0.95rem", fontWeight: 600 }}>{draftId ? "Resume Draft" : "New Message"}</h3>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <button
@@ -489,6 +574,22 @@ export default function ComposeModal({
           </div>
         </div>
       </form>
+      {!isInline && (
+        <button
+          type="button"
+          aria-label="Resize compose window"
+          title="Drag to resize"
+          onMouseDown={beginResize}
+          style={{
+            position: "absolute", right: 0, bottom: 0, width: 20, height: 20,
+            border: "none", background: "transparent", cursor: "nwse-resize",
+            color: "var(--text-secondary)", padding: 0, display: "flex",
+            alignItems: "flex-end", justifyContent: "flex-end",
+          }}
+        >
+          <Maximize2 size={12} />
+        </button>
+      )}
     </div>
   );
 }
