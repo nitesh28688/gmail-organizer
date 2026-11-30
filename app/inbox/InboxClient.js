@@ -199,6 +199,7 @@ export default function InboxPage() {
   const [emails, setEmails] = useState([]);
   const [loadError, setLoadError] = useState(null); // null | { quota, message }
   const [loading, setLoading] = useState(true);
+  const [revalidating, setRevalidating] = useState(false);
   const [activeEmail, setActiveEmail] = useState(null);
   const [readerMode, setReaderMode] = useState("pane"); // 'pane' | 'full'
   const [readableMail, setReadableMail] = useState(true); // neutralise sender CSS for legibility
@@ -324,6 +325,8 @@ export default function InboxPage() {
     for (const key of [...emailCache.keys()]) {
       if (key.startsWith("SMTP Sent_")) emailCache.delete(key);
     }
+    // Invalidate the spaces cache too so newly created labels/rules show up.
+    spacesCache.delete(activeAccountId);
   }
 
   // THE single post-mutation hook: invalidate, refresh sidebar counts, and
@@ -459,6 +462,7 @@ export default function InboxPage() {
         force = true;
         silent = true;
         preserveActive = true;
+        setRevalidating(true);
         // fall through to the network fetch below
       }
     }
@@ -529,6 +533,7 @@ export default function InboxPage() {
       scheduleRetry();
     } finally {
       setLoading(false);
+      setRevalidating(false);
     }
   }
 
@@ -1942,6 +1947,11 @@ export default function InboxPage() {
               >
                 <SlidersHorizontal size={16} />
               </button>
+              {revalidating && (
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <Refresh size={12} style={{ animation: 'spin 1s linear infinite' }} /> Updating…
+                </span>
+              )}
               <button
                 type="button"
                 className="lm-icon-btn"

@@ -52,3 +52,6 @@ next-env.d.ts
 cli/node_modules/
 cli/credentials.json
 cli/token*.json
+# OAuth secrets at repo root (defence in depth)
+/credentials.json
+/token*.json

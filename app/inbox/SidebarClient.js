@@ -364,16 +364,6 @@ export default function SidebarClient({ userEmail }) {
                   <ChevronDown size={14} />
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowAddAccountConfirm(v => !v)}
-                aria-label="Add account"
-                aria-expanded={showAddAccountConfirm}
-                title="Add account"
-                style={{ width: '36px', height: '36px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', cursor: 'pointer' }}
-              >
-                <Plus size={16} />
-              </button>
             </div>
             {showAddAccountConfirm && (
               <div role="region" aria-label="Add account confirmation" style={{ marginTop: '6px', padding: '10px', borderRadius: 'var(--radius-sm)', background: 'var(--surface-raised)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-sm)' }}>

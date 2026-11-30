@@ -96,6 +96,49 @@ export async function POST(request) {
   }
 }
 
+export async function PATCH(request) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user || !isOwner(session.user.email)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!hasSmtpCredentialKey()) {
+    return NextResponse.json({ error: "SMTP_CREDENTIAL_KEY is not configured" }, { status: 503 });
+  }
+  try {
+    const { credentialId, label, host, port, secure, authUser, secret } = await request.json();
+    if (!credentialId) return NextResponse.json({ error: "credentialId is required" }, { status: 400 });
+    const existing = await prisma.smtpCredential.findFirst({
+      where: { id: credentialId, userId: session.user.id, revokedAt: null },
+    });
+    if (!existing) return NextResponse.json({ error: "Credential not found" }, { status: 404 });
+    if (label && /[\r\n]/.test(label)) return NextResponse.json({ error: "Invalid characters" }, { status: 400 });
+    if (host && /[\r\n]/.test(host)) return NextResponse.json({ error: "Invalid characters" }, { status: 400 });
+    if (authUser && /[\r\n]/.test(authUser)) return NextResponse.json({ error: "Invalid characters" }, { status: 400 });
+    let portNumber = existing.port;
+    if (port !== undefined) {
+      portNumber = Number(port);
+      if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+        return NextResponse.json({ error: "Invalid port" }, { status: 400 });
+      }
+    }
+    const data = {};
+    if (label) data.label = label;
+    if (host) data.host = host;
+    data.port = portNumber;
+    if (secure !== undefined) data.secure = secure !== false;
+    if (authUser) data.authUser = authUser;
+    if (secret) data.secretCiphertext = encryptSecret(secret);
+    const updated = await prisma.smtpCredential.update({
+      where: { id: credentialId },
+      data,
+    });
+    return NextResponse.json({ success: true, credential: publicCredential(updated) });
+  } catch (error) {
+    console.error("SMTP credential update failed:", error?.message || "unknown error");
+    return NextResponse.json({ error: "Failed to update credential" }, { status: 500 });
+  }
+}
+
 export async function DELETE(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user || !isOwner(session.user.email)) {

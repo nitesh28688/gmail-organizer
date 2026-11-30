@@ -30,6 +30,9 @@ import {
   Refresh,
   Sun,
   Moon,
+  SlidersHorizontal,
+  UserPlus,
+  Building2,
 } from "../../components/Icons.js";
 
 const PRESETS = [
@@ -117,6 +120,14 @@ const PRESETS = [
     archive: false, markRead: false,
     desc: "Flight e-tickets, hotel bookings, stay confirmations, and trip itineraries"
   },
+];
+
+const SMTP_PROVIDERS = [
+  { id: "gmail", label: "Gmail", host: "smtp.gmail.com", port: "465", secure: true, note: "Use an App Password (Google Account → Security → App passwords)." },
+  { id: "outlook", label: "Outlook / Microsoft 365", host: "smtp.office365.com", port: "587", secure: false, note: "Use your account password or an app password." },
+  { id: "yahoo", label: "Yahoo", host: "smtp.mail.yahoo.com", port: "465", secure: true, note: "Use an App Password." },
+  { id: "zoho", label: "Zoho", host: "smtp.zoho.com", port: "465", secure: true, note: "Use an App Password." },
+  { id: "custom", label: "Custom / other", host: "", port: "465", secure: true, note: "Enter host and port from your provider." },
 ];
 
 const StatusIcon = ({ status }) => {
@@ -233,6 +244,8 @@ export default function SettingsButtons() {
   const [aliasCredentialId, setAliasCredentialId] = useState("");
   const [credentials, setCredentials] = useState([]);
   const [smtpForm, setSmtpForm] = useState({ label: "", host: "", port: "465", secure: true, authUser: "", secret: "" });
+  const [smtpProvider, setSmtpProvider] = useState("custom");
+  const [editingCredentialId, setEditingCredentialId] = useState(null);
   const [bccSelf, setBccSelf] = useState(true);
   const [smtpStatus, setSmtpStatus] = useState("Save SMTP credential");
   const [aliases, setAliases] = useState([]);
@@ -570,19 +583,19 @@ export default function SettingsButtons() {
 
   const TABS = [
     { id: "categories", label: "Smart Categories", icon: Target },
-    { id: "rules", label: "Custom Rules", icon: Plus },
+    { id: "rules", label: "Custom Rules", icon: SlidersHorizontal },
     { id: "labels", label: "Labels & tags", icon: Tag },
     { id: "audit", label: "Run Audit", icon: Play },
     { id: "signature", label: "Signature", icon: Mail },
-    { id: "identities", label: "From identities & SMTP", icon: Mail },
-    { id: "preferences", label: "Preferences", icon: Sun },
+    { id: "identities", label: "From identities & SMTP", icon: UserPlus },
+    { id: "preferences", label: "Preferences", icon: SlidersHorizontal },
   ];
 
   // activeTab state (declared here so it's available in render; initialized once)
   // (moved below hooks is not possible; use lazy init via useState at top — see note)
 
   return (
-    <div style={{ display: 'flex', gap: '24px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+    <div className="settings-layout" style={{ display: 'flex', gap: '24px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
       {/* Side menu */}
       <nav aria-label="Settings sections" className="glass-panel" style={{ flex: '0 0 220px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '4px', position: 'sticky', top: '16px' }}>
         <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '8px', padding: '4px 8px' }}>Settings</h2>
@@ -1002,40 +1015,101 @@ export default function SettingsButtons() {
             {aliasStatus}
           </button>
         </form>
-        <details style={{ marginTop: '20px' }}>
-          <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Add an SMTP credential (for domain From addresses)</summary>
-          <form onSubmit={handleSaveSmtp} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '480px', marginTop: '16px' }}>
+        <details style={{ marginTop: '20px' }} open>
+          <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>{editingCredentialId ? "Edit SMTP credential" : "Add an SMTP credential (for domain From addresses)"}</summary>
+          <div style={{ marginTop: '12px', marginBottom: '8px' }}>
+            <label htmlFor="smtp-provider" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Provider (prefills host &amp; port)</label>
+            <select id="smtp-provider" value={smtpProvider} onChange={e => {
+              const p = SMTP_PROVIDERS.find(x => x.id === e.target.value);
+              setSmtpProvider(e.target.value);
+              if (p && p.id !== "custom") {
+                setSmtpForm(f => ({ ...f, host: p.host, port: p.port, secure: p.secure }));
+              }
+            }} style={inputStyle}>
+              {SMTP_PROVIDERS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+            <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+              {SMTP_PROVIDERS.find(p => p.id === smtpProvider)?.note}
+            </p>
+          </div>
+          <form onSubmit={handleSaveSmtp} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '480px', marginTop: '8px' }}>
             <div>
-              <label htmlFor="smtp-label" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Label</label>
-              <input id="smtp-label" value={smtpForm.label} onChange={e => setSmtpForm({ ...smtpForm, label: e.target.value })} required placeholder="e.g. Zoho — nanoliss.com" style={inputStyle} />
+              <label htmlFor="smtp-label" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Title (label)</label>
+              <input id="smtp-label" value={smtpForm.label} onChange={e => setSmtpForm({ ...smtpForm, label: e.target.value })} required placeholder="e.g. Gmail — nanoliss.in" style={inputStyle} />
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>A friendly name for this credential so you can recognise it later.</p>
             </div>
             <div style={{ display: 'flex', gap: '12px' }}>
               <div style={{ flex: 2 }}>
                 <label htmlFor="smtp-host" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>SMTP host</label>
-                <input id="smtp-host" value={smtpForm.host} onChange={e => setSmtpForm({ ...smtpForm, host: e.target.value })} required placeholder="smtp.zoho.com" style={inputStyle} />
+                <input id="smtp-host" value={smtpForm.host} onChange={e => setSmtpForm({ ...smtpForm, host: e.target.value })} required placeholder="smtp.gmail.com" style={inputStyle} />
               </div>
               <div style={{ flex: 1 }}>
                 <label htmlFor="smtp-port" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Port</label>
                 <input id="smtp-port" type="number" value={smtpForm.port} onChange={e => setSmtpForm({ ...smtpForm, port: e.target.value })} required style={inputStyle} />
               </div>
             </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', cursor: 'pointer' }}>
+              <input type="checkbox" checked={smtpForm.secure} onChange={e => setSmtpForm({ ...smtpForm, secure: e.target.checked })} />
+              Use TLS (secure)
+            </label>
             <div>
-              <label htmlFor="smtp-user" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>SMTP username</label>
-              <input id="smtp-user" value={smtpForm.authUser} onChange={e => setSmtpForm({ ...smtpForm, authUser: e.target.value })} required style={inputStyle} />
+              <label htmlFor="smtp-user" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>SMTP username (email)</label>
+              <input id="smtp-user" value={smtpForm.authUser} onChange={e => setSmtpForm({ ...smtpForm, authUser: e.target.value })} required placeholder="you@gmail.com" style={inputStyle} />
             </div>
             <div>
-              <label htmlFor="smtp-secret" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>App password / secret</label>
-              <input id="smtp-secret" type="password" autoComplete="off" value={smtpForm.secret} onChange={e => setSmtpForm({ ...smtpForm, secret: e.target.value })} required style={inputStyle} />
+              <label htmlFor="smtp-secret" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>App password / secret {editingCredentialId && "(leave blank to keep existing)"}</label>
+              <input id="smtp-secret" type="password" autoComplete="off" value={smtpForm.secret} onChange={e => setSmtpForm({ ...smtpForm, secret: e.target.value })} required={!editingCredentialId} style={inputStyle} />
               <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
                 Encrypted with SMTP_CREDENTIAL_KEY, never displayed again. A copy of every SMTP send is kept in SMTP Sent and BCC&apos;d to the sending identity.
               </p>
             </div>
-            <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 24px' }} disabled={smtpStatus === "Saving…"}>
-              <StatusIcon status={smtpStatus} />
-              {smtpStatus}
-            </button>
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button type="submit" className="btn-primary" style={{ padding: '8px 24px' }} disabled={smtpStatus === "Saving…"}>
+                <StatusIcon status={smtpStatus} />
+                {editingCredentialId ? "Update credential" : smtpStatus}
+              </button>
+              {editingCredentialId && (
+                <button type="button" onClick={() => { setEditingCredentialId(null); setSmtpForm({ label: "", host: "", port: "465", secure: true, authUser: "", secret: "" }); setSmtpProvider("custom"); setSmtpStatus("Save SMTP credential"); }} style={{ padding: '8px 20px', fontSize: '0.9rem', background: 'transparent', border: '1px solid var(--glass-border)', borderRadius: '8px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  Cancel
+                </button>
+              )}
+            </div>
           </form>
         </details>
+
+        {/* Saved credentials list */}
+        {credentials.length > 0 && (
+          <div style={{ marginTop: '24px' }}>
+            <h4 style={{ fontSize: '0.9rem', marginBottom: '8px', color: 'var(--text-secondary)' }}>Saved SMTP credentials</h4>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {credentials.map(c => (
+                <li key={c.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', border: '1px solid var(--glass-border)', borderRadius: '8px', fontSize: '0.9rem', gap: '12px', flexWrap: 'wrap' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600 }}>{c.label}</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{c.authUser} · {c.host}:{c.port} {c.secure ? "(TLS)" : ""}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button type="button" onClick={() => {
+                      setEditingCredentialId(c.id);
+                      setSmtpForm({ label: c.label, host: c.host, port: String(c.port), secure: c.secure, authUser: c.authUser, secret: "" });
+                      setSmtpProvider("custom");
+                      setSmtpStatus("Update credential");
+                    }} style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'transparent', border: '1px solid var(--glass-border)', borderRadius: '6px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                      Edit
+                    </button>
+                    <button type="button" onClick={async () => {
+                      if (!confirm(`Revoke credential "${c.label}"? Aliases using it will be disabled.`)) return;
+                      await fetch("/api/settings/smtp", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ credentialId: c.id }) });
+                      setCredentials(prev => prev.filter(x => x.id !== c.id));
+                    }} style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'transparent', border: '1px solid var(--danger)', borderRadius: '6px', color: 'var(--danger)', cursor: 'pointer' }}>
+                      Revoke
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {aliasError && (
           <p role="status" style={{ marginTop: '16px', color: 'var(--warning)', fontSize: '0.9rem' }}>
             {aliasError}. Reconnect the account with alias access, or add the address manually above.
@@ -1062,24 +1136,25 @@ export default function SettingsButtons() {
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Preferences</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>Account-wide preferences for Linear Mail.</p>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-          <input
-            id="smtp-bcc-self"
-            type="checkbox"
-            checked={bccSelf}
-            onChange={async (e) => {
-              const next = e.target.checked;
-              setBccSelf(next);
-              try {
-                await fetch("/api/user/preferences", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ smtpBccSelf: next }),
-                });
-              } catch {}
-            }}
-          />
-          <label htmlFor="smtp-bcc-self" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+          <Toggle on={bccSelf} onChange={async () => {
+            const next = !bccSelf;
+            setBccSelf(next);
+            try {
+              const res = await fetch("/api/user/preferences", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ smtpBccSelf: next }),
+              });
+              if (!res.ok) throw new Error("save failed");
+              setSmtpStatus("Saved");
+              setTimeout(() => setSmtpStatus("Save SMTP credential"), 2000);
+            } catch {
+              setBccSelf(!next);
+              setSmtpStatus("Error");
+            }
+          }} label="BCC myself on SMTP sends" />
+          <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
             BCC myself on SMTP sends (so a copy lands in my mailbox).
           </label>
         </div>

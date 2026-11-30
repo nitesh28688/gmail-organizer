@@ -60,6 +60,11 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
 
 /* ── Spinner (single definition; the injected copy in SidebarClient was removed) ── */
 @keyframes spin { to { transform: rotate(360deg); } }
+@keyframes lm-nav-progress {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(0%); }
+  100% { transform: translateX(100%); }
+}
 .spinner {
   border: 2px solid var(--glass-border);
   border-left-color: var(--accent);
@@ -463,6 +468,8 @@ nav button[aria-label^="Collapse"] { flex: 0 0 20px; }
 .settings-main { flex: 1; padding: var(--space-12); overflow-y: auto; }
 @media (max-width: 768px) {
   .settings-shell { flex-direction: column; width: 100%; }
+  .settings-layout { flex-direction: column; }
+  .settings-layout > nav { position: static !important; flex: 0 0 auto !important; width: 100% !important; }
   .settings-sidebar {
     width: 100%; flex: none; height: auto;
     padding: var(--space-4);
