@@ -85,25 +85,22 @@ export async function POST(request) {
       if (!credential) return NextResponse.json({ error: "SMTP credential not found" }, { status: 404 });
     }
 
-    const alias = await prisma.alias.upsert({
-      where: { accountId_sendAsEmail: { accountId, sendAsEmail: email } },
-      create: {
-        userId: session.user.id,
-        accountId,
-        sendAsEmail: email,
-        displayName: displayName || null,
-        replyToAddress: null,
-        type,
-        smtpCredentialId,
-        active: true,
-      },
-      update: {
-        displayName: displayName || null,
-        type,
-        smtpCredentialId,
-        active: true,
-      },
+    const data = { displayName: displayName || null, type, smtpCredentialId, active: true };
+    const existing = await prisma.alias.findFirst({
+      where: { accountId, sendAsEmail: email },
+      select: { id: true },
     });
+    const alias = existing
+      ? await prisma.alias.update({ where: { id: existing.id }, data })
+      : await prisma.alias.create({
+          data: {
+            userId: session.user.id,
+            accountId,
+            sendAsEmail: email,
+            replyToAddress: null,
+            ...data,
+          },
+        });
     return NextResponse.json({ success: true, alias: publicAlias(alias) });
   } catch (error) {
     console.error("Add Alias Error:", error?.message || "unknown error");

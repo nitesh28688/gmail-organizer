@@ -115,7 +115,7 @@ model Alias {
   account        Account?        @relation(fields: [accountId], references: [id], onDelete: Cascade)
   smtpCredential SmtpCredential? @relation(fields: [smtpCredentialId], references: [id], onDelete: SetNull)
 
-  @@unique([accountId, sendAsEmail])
+  @@index([accountId, sendAsEmail])
   @@index([userId])
 }
 
