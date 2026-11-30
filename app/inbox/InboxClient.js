@@ -510,15 +510,21 @@ export default function InboxPage() {
       if (d.accounts) {
         accountsRef.current = d.accounts;
         setAccounts(d.accounts);
-        // Set up Gmail push watch for each account
-        if (process.env.NEXT_PUBLIC_PUBSUB_ENABLED !== 'false') {
-          d.accounts.forEach(acc => {
+        // Watch renewal is a daily cron job. Register once per account per
+        // browser session for the active account only — doing this for every
+        // account on every fetch exhausts Gmail's per-user API quota.
+        if (process.env.NEXT_PUBLIC_PUBSUB_ENABLED !== 'false' && activeAccountId && activeAccountId !== 'unified') {
+          let watched = [];
+          try { watched = JSON.parse(sessionStorage.getItem("lmWatchedAccounts") || "[]"); } catch {}
+          if (!watched.includes(activeAccountId)) {
+            watched.push(activeAccountId);
+            try { sessionStorage.setItem("lmWatchedAccounts", JSON.stringify(watched)); } catch {}
             fetch("/api/gmail/watch", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ accountId: acc.id })
+              body: JSON.stringify({ accountId: activeAccountId })
             }).catch(() => {});
-          });
+          }
         }
       }
     }).catch(e => console.error(e));

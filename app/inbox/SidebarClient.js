@@ -22,10 +22,16 @@ export default function SidebarClient({ userEmail }) {
   const [isLoadingCounts, setIsLoadingCounts] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    if (typeof window === "undefined") return true;
-    return localStorage.getItem("theme") !== "light";
-  });
+  // Always start dark on both server and client; read the stored preference
+  // after hydration to avoid a React hydration mismatch (error #418).
+  const [isDarkMode, setIsDarkMode] = useState(true);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("theme");
+    if (stored === "light" || stored === "dark") {
+      queueMicrotask(() => setIsDarkMode(stored !== "light"));
+    }
+  }, []);
 
   useEffect(() => {
     const handleToggle = () => setMobileOpen(o => !o);

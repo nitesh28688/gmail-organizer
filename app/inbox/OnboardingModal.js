@@ -27,10 +27,12 @@ const FEATURES = [
 ];
 
 export default function OnboardingModal() {
-  const [show, setShow] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return !localStorage.getItem("lm_onboarded");
-  });
+  // Deterministic on the server; apply the stored flag after hydration so the
+  // first client render matches the server HTML (React error #418).
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    queueMicrotask(() => setShow(!localStorage.getItem("lm_onboarded")));
+  }, []);
   const router = useRouter();
   const searchParams = useSearchParams();
   const dialogRef = useRef(null);
