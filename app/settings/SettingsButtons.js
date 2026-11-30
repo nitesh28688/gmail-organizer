@@ -123,6 +123,7 @@ const PRESETS = [
 ];
 
 const SMTP_PROVIDERS = [
+  { id: "resend", label: "Resend", host: "smtp.resend.com", port: "465", secure: true, note: "Username is literally 'resend'; password is a Resend API key (re_...). Verify your domains in Resend and publish SPF/DKIM before sending." },
   { id: "gmail", label: "Gmail", host: "smtp.gmail.com", port: "465", secure: true, note: "Use an App Password (Google Account → Security → App passwords)." },
   { id: "outlook", label: "Outlook / Microsoft 365", host: "smtp.office365.com", port: "587", secure: false, note: "Use your account password or an app password." },
   { id: "yahoo", label: "Yahoo", host: "smtp.mail.yahoo.com", port: "465", secure: true, note: "Use an App Password." },

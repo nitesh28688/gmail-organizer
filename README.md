@@ -42,10 +42,10 @@ trusted. Scheduled sends resolve the identity at execution time.
 
 The credential still authenticates at `smtp.gmail.com`, so custom `From:` works
 today only while Gmail Send-as verification exists. **Not fully migrated** —
-see `REVIEW.md` §4E for the relay decision proposal (OCI Email Delivery first)
-and §4F for the separate Linear Console SMTP exposure. Mail policy stays in
-the authoritative migration plan; no provider, signup, DNS or send is authorised
-by this note.
+see `REVIEW.md` §4E: owner decided 2026-12-01 to use **Resend first** for our
+two domains with **OCI Email Delivery as fallback**; §4F covers the separate
+Linear Console SMTP exposure. Mail policy stays in the authoritative migration
+plan; no signup, DNS or send is authorised by this note.
 
 ## Dev
 
