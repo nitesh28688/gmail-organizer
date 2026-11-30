@@ -127,6 +127,7 @@ const SMTP_PROVIDERS = [
   { id: "outlook", label: "Outlook / Microsoft 365", host: "smtp.office365.com", port: "587", secure: false, note: "Use your account password or an app password." },
   { id: "yahoo", label: "Yahoo", host: "smtp.mail.yahoo.com", port: "465", secure: true, note: "Use an App Password." },
   { id: "zoho", label: "Zoho", host: "smtp.zoho.com", port: "465", secure: true, note: "Use an App Password." },
+  { id: "oci", label: "OCI Email Delivery (Ashburn)", host: "smtp.us-ashburn-1.oraclecloud.com", port: "587", secure: false, note: "STARTTLS on 587 (leave TLS unchecked). Use the OCI-generated SMTP credential; each From address must be an approved sender in the region." },
   { id: "custom", label: "Custom / other", host: "", port: "465", secure: true, note: "Enter host and port from your provider." },
 ];
 

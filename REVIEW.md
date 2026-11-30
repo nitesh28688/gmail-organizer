@@ -202,19 +202,19 @@ Required before embedding: (1) finish the UX/correctness work below, (2) choose 
 
 **Current public free tiers (measured by web search 2026-12-01; verify again at signup):**
 
-| | Resend | SMTP2GO |
-|---|---|---|
-| Verified domains on free | **3** (we need 2: `linearventures.in`, `nanoliss.com`) | up to 5 sender domains |
-| Monthly quota | ~3,000/mo, 100/day | ~1,000/mo, 200/day (25/hr until domain verified) |
-| SMTP relay | Yes | Yes |
-| Cost | $0 | $0 |
-| Caveat | **Retired by owner decision** (plan `:156`, spam placement at this volume) — choosing it again is a fresh decision | Lower quota; 25/hr until verification |
+| | OCI Email Delivery | Resend | SMTP2GO |
+|---|---|---|---|
+| Free quota | ~3,000/mo (100/day typical; public sources conflict on exact daily cap — verify at setup), ~10/min | ~3,000/mo, 100/day | ~1,000/mo, 200/day (25/hr until domain verified) |
+| SMTP relay | Yes — STARTTLS on `587`, region host `smtp.us-ashburn-1.oraclecloud.com` | Yes | Yes |
+| Cost | $0 (Always Free) | $0 | $0 |
+| Domain/sender setup | **Per-address approved sender** + SPF TXT + DKIM CNAME; approvals are region-specific | 3 verified domains | up to 5 sender domains |
+| Caveat | More setup (IAM, approved senders, OCI-generated SMTP credential, region host); free-tier limits in public sources conflict | **Retired by owner decision** (plan `:156`, spam placement at this volume) — choosing it again is a fresh decision | Lower quota; 25/hr until verification |
 
-**Recommendation:** Resend SMTP relay — 3 free domains covers both, higher quota, and the existing nodemailer path needs no change. If the owner prefers not to revisit the retired decision, SMTP2GO is the fallback but its 1,000/mo is tight for real mailboxes. Workspace Base (₹99/user/mo) remains the paid fallback in plan Phase 3. **No signup, DNS or MX change by the assistant.**
+**Recommendation (updated 2026-12-01): OCI Email Delivery first.** It fits the estate — our Oracle boxes are in Ashburn (`us-ashburn-1`), so the SMTP endpoint is in-region; quota matches Resend's without revisiting a retired decision; DKIM gives `From:` alignment for DMARC; and inbound Cloudflare routing is untouched. Trade-off: more setup (approve each of the 7 sender addresses, generate an OCI SMTP credential, publish SPF TXT + DKIM CNAME), and the free-tier numbers must be confirmed in the OCI console at setup. SMTP2GO is the simple fallback but 1,000/mo is tight; Resend only on a fresh owner decision overriding the retirement. Workspace Base (₹99/user/mo) remains the paid fallback in plan Phase 3. **No signup, DNS or MX change by the assistant.** The Settings provider dropdown now has an **OCI Email Delivery (Ashburn)** preset (`smtp.us-ashburn-1.oraclecloud.com:587`, TLS unchecked for STARTTLS).
 
 **Exact steps once the owner chooses a provider:**
-1. Owner signs up and verifies **both** domains. This means adding the provider's DNS records (TXT verification + SPF/DKIM) in Cloudflare — **owner-controlled DNS change**, present the exact records, do not execute.
-2. Add a new SMTP credential in Settings → From identities & SMTP (provider preset or Custom; paste host/port/username/secret). Secret is AES-256-GCM encrypted, never displayed.
+1. Owner signs up / uses the existing OCI tenancy and configures Email Delivery in `us-ashburn-1`: approve each of the 7 domain sender addresses, generate an SMTP credential, and obtain the domain's SPF + DKIM records. Publish the SPF TXT (`v=spf1 include:rp.oracleemaildelivery.com ~all`) and DKIM CNAME in Cloudflare — **owner-controlled DNS change**, present exact records, do not execute. For Resend/SMTP2GO substitute their domain-verification records; no MX change either way.
+2. Add a new SMTP credential in Settings → From identities & SMTP: pick the **OCI Email Delivery (Ashburn)** preset (`smtp.us-ashburn-1.oraclecloud.com:587`, TLS unchecked → STARTTLS), paste the OCI SMTP username (OCID-style) and generated password. Secret is AES-256-GCM encrypted, never displayed.
 3. **Code gap:** there is currently no alias-edit control — only Add. Either (a) delete and re-add each of the 7 aliases against the new credential, or (b) build an edit/re-link control first (preferred; small change to `app/api/gmail/alias/route.js` + Settings UI). Leave `nanoliss.in@gmail.com` as `GMAIL_HOSTED` on the Gmail API.
 4. Controlled send from `support@linearventures.in` to an owner-controlled address; assert the `From:` header is exactly `Linear Ventures Support <support@linearventures.in>`, that a `SentMessage` row appears in SMTP Sent, and that the BCC copy lands in Gmail.
 5. Update `REVIEW.md`, `AGENTS.md` and the authoritative plan with the new truth; revoke the old Gmail SMTP credential once the new path is proven.
