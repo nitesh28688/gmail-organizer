@@ -21,6 +21,7 @@ export async function POST(request) {
       fromName: identity.displayName,
       replyTo: identity.replyToAddress,
       to, cc, bcc, subject, body, attachments,
+      requireRecipients: false,
     });
     const gmail = await getGmailClient(session.user.id, accountId);
 

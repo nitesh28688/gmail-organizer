@@ -120,11 +120,11 @@ export default function SidebarClient({ userEmail }) {
     fetchContacts();
   }, [activeAccountId]);
 
-  const fetchCounts = useCallback(async () => {
+  const fetchCounts = useCallback(async (fresh = false) => {
     if (!activeAccountId || spaces.length === 0) return;
     setIsLoadingCounts(true);
     try {
-      const res = await fetch("/api/gmail/counts", {
+      const res = await fetch(fresh ? "/api/gmail/counts?fresh=1" : "/api/gmail/counts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ spaces, accountId: activeAccountId }),
@@ -141,8 +141,8 @@ export default function SidebarClient({ userEmail }) {
   }, [activeAccountId, spaces]);
 
   useEffect(() => {
-    const timerId = setTimeout(() => { fetchCounts(); }, 0);
-    const handleRefresh = () => fetchCounts();
+    const timerId = setTimeout(() => { fetchCounts(false); }, 0);
+    const handleRefresh = () => fetchCounts(true);
     window.addEventListener("refreshCounts", handleRefresh);
     return () => {
       clearTimeout(timerId);

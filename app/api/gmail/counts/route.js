@@ -25,9 +25,10 @@ export async function POST(request) {
       return NextResponse.json({ error: "Invalid spaces payload" }, { status: 400 });
     }
 
+    const fresh = new URL(request.url).searchParams.get("fresh") === "1";
     const key = `${session.user.id}:${accountId || "default"}:${spaces.map((s) => s.name).join("|")}`;
     const cached = cache.get(key);
-    if (cached && Date.now() - cached.at < TTL_MS) {
+    if (!fresh && cached && Date.now() - cached.at < TTL_MS) {
       return NextResponse.json({ counts: cached.counts });
     }
 
