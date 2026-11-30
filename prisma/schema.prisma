@@ -51,6 +51,7 @@ model User {
   emailVerified DateTime?
   image         String?
   signature     String?   // User's email signature
+  smtpBccSelf   Boolean   @default(true) // BCC the sender on third-party SMTP sends so a copy lands in a real mailbox
   accounts      Account[]
   sessions      Session[]
   labels        Label[]

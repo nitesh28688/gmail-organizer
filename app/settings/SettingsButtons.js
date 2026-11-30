@@ -231,6 +231,7 @@ export default function SettingsButtons() {
   const [aliasCredentialId, setAliasCredentialId] = useState("");
   const [credentials, setCredentials] = useState([]);
   const [smtpForm, setSmtpForm] = useState({ label: "", host: "", port: "465", secure: true, authUser: "", secret: "" });
+  const [bccSelf, setBccSelf] = useState(true);
   const [smtpStatus, setSmtpStatus] = useState("Save SMTP credential");
   const [aliases, setAliases] = useState([]);
   const [aliasError, setAliasError] = useState("");
@@ -265,6 +266,10 @@ export default function SettingsButtons() {
       setCredentials(d.credentials || []);
       setAliasCredentialId(current => current || d.credentials?.[0]?.id || "");
     }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/user/preferences").then(r => r.json()).then(d => setBccSelf(!!d.smtpBccSelf)).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -975,6 +980,30 @@ export default function SettingsButtons() {
             </button>
           </form>
         </details>
+        <p style={{ marginTop: '16px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+          Why BCC is on by default: Gmail keeps no Sent copy for third-party SMTP identities, so Linear Mail records one locally (see SMTP Sent) and BCCs you so a real copy also lands in your mailbox.
+        </p>
+        <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <input
+            id="smtp-bcc-self"
+            type="checkbox"
+            checked={bccSelf}
+            onChange={async (e) => {
+              const next = e.target.checked;
+              setBccSelf(next);
+              try {
+                await fetch("/api/user/preferences", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ smtpBccSelf: next }),
+                });
+              } catch {}
+            }}
+          />
+          <label htmlFor="smtp-bcc-self" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+            BCC myself on SMTP sends (so a copy lands in my mailbox). Turn off only if you do not want a copy.
+          </label>
+        </div>
         {aliasError && (
           <p role="status" style={{ marginTop: '16px', color: 'var(--warning)', fontSize: '0.9rem' }}>
             {aliasError}. Reconnect the account with alias access, or add the address manually above.
