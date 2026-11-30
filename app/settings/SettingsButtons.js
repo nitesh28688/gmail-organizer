@@ -10,6 +10,7 @@ import {
   Receipt,
   Plug,
   Mail,
+  Tag,
   Target,
   Globe,
   Package,
@@ -25,6 +26,7 @@ import {
   Plus,
   ChevronLeft,
   ArrowRight,
+  Refresh,
   Sun,
   Moon,
 } from "../../components/Icons.js";
@@ -233,6 +235,14 @@ export default function SettingsButtons() {
   const [aliases, setAliases] = useState([]);
   const [aliasError, setAliasError] = useState("");
 
+  // Labels & tags — these are Gmail labels, not Linear Mail metadata.
+  const [labels, setLabels] = useState([]);
+  const [loadingLabels, setLoadingLabels] = useState(false);
+  const [labelsError, setLabelsError] = useState("");
+  const [newLabelName, setNewLabelName] = useState("");
+  const [creatingLabel, setCreatingLabel] = useState(false);
+  const [labelNotice, setLabelNotice] = useState(null);
+
   const loadAliases = async (accountId) => {
     if (!accountId) return;
     try {
@@ -270,6 +280,61 @@ export default function SettingsButtons() {
       .catch(() => { if (live) setAliasError("Could not load aliases"); });
     return () => { live = false; };
   }, [aliasAccountId]);
+
+  // GET /api/gmail/labels returns user-created labels only, each with Gmail's
+  // own colour. `isCurrent` guards against a slow response from an account the
+  // owner has since switched away from.
+  const loadLabels = async (accountId, isCurrent = () => true) => {
+    if (!accountId) return;
+    setLoadingLabels(true);
+    try {
+      const res = await fetch(`/api/gmail/labels?accountId=${encodeURIComponent(accountId)}`);
+      if (!res.ok) throw new Error(`Labels request failed (${res.status})`);
+      const data = await res.json();
+      if (!isCurrent()) return;
+      setLabels(Array.isArray(data.labels) ? data.labels : []);
+      setLabelsError("");
+    } catch {
+      if (!isCurrent()) return;
+      setLabels([]);
+      setLabelsError("Could not load labels for this account.");
+    } finally {
+      if (isCurrent()) setLoadingLabels(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!aliasAccountId) return;
+    let live = true;
+    // Defer every state write into the async callback (queueMicrotask), so the
+    // effect body itself never calls setState — no react-hooks/set-state-in-effect.
+    queueMicrotask(() => { loadLabels(aliasAccountId, () => live); });
+    return () => { live = false; };
+  }, [aliasAccountId]);
+
+  const handleCreateLabel = async (e) => {
+    e.preventDefault();
+    const name = newLabelName.trim();
+    if (!name || !aliasAccountId) return;
+    setCreatingLabel(true);
+    setLabelNotice(null);
+    try {
+      const res = await fetch("/api/gmail/labels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: aliasAccountId, name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.label) throw new Error(data.error || "Could not create label");
+      setNewLabelName("");
+      setLabelNotice({ kind: "success", text: `Created "${data.label.name || name}".` });
+      await loadLabels(aliasAccountId);
+    } catch (err) {
+      setLabelNotice({ kind: "error", text: err?.message || "Could not create label." });
+    } finally {
+      setCreatingLabel(false);
+    }
+  };
 
   async function fetchRules() {
     setLoadingRules(true);
@@ -514,7 +579,7 @@ export default function SettingsButtons() {
       </div>
 
       {/* ── Section 1: Preset Categories ── */}
-      <section className="glass-panel" style={{ padding: '32px' }}>
+      <section id="organize-categories" className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Organize Categories</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '24px', fontSize: '0.95rem' }}>
           Toggle categories on. When you run the audit, Linear Mail labels every matching email in your inbox history and can auto-archive the noisy ones.
@@ -670,7 +735,98 @@ export default function SettingsButtons() {
         )}
       </section>
 
-      {/* ── Section 3: Run Audit ── */}
+      {/* ── Section 3: Labels & tags ── */}
+      <section id="labels-and-tags" className="glass-panel" style={{ padding: '32px' }}>
+        <h3 style={{ fontSize: '1.4rem', marginBottom: '6px', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+          <Tag size={20} /> Labels &amp; tags
+        </h3>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginBottom: '24px', lineHeight: 1.6, maxWidth: '680px' }}>
+          Tags on messages are <strong style={{ color: 'var(--text-primary)' }}>Gmail labels</strong>, including the <code>Organizer/*</code> labels. The coloured chips on each email in the inbox are these labels, shown in Gmail&apos;s own colours. The Organize Categories and Custom Rules sections above assign them through the Gmail API; running the audit applies enabled rules to past mail.
+        </p>
+
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+            <label htmlFor="labels-account" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Connected account</label>
+            <select id="labels-account" value={aliasAccountId} onChange={e => setAliasAccountId(e.target.value)} style={inputStyle} disabled={accounts.length === 0}>
+              {accounts.length === 0 && <option value="">No connected accounts</option>}
+              {accounts.map(a => <option key={a.id} value={a.id}>{a.email}</option>)}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadLabels(aliasAccountId)}
+            disabled={!aliasAccountId || loadingLabels}
+            aria-label="Reload labels"
+            title="Reload labels"
+            style={{ width: '40px', height: '40px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', borderRadius: '8px', color: 'var(--text-secondary)', cursor: 'pointer', padding: 0 }}
+          >
+            <Refresh size={16} />
+          </button>
+        </div>
+
+        {labelNotice && (
+          <div
+            role={labelNotice.kind === "error" ? "alert" : "status"}
+            style={{
+              marginBottom: '16px', padding: '10px 14px', borderRadius: 'var(--radius-md)', fontSize: '0.9rem',
+              display: 'flex', alignItems: 'center', gap: '8px',
+              background: labelNotice.kind === "error" ? 'var(--danger-soft)' : 'var(--success-soft)',
+              border: `1px solid ${labelNotice.kind === "error" ? 'var(--danger)' : 'var(--success)'}`,
+              color: labelNotice.kind === "error" ? 'var(--danger)' : 'var(--success)',
+            }}
+          >
+            {labelNotice.kind === "error" ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+            {labelNotice.text}
+          </div>
+        )}
+
+        <form onSubmit={handleCreateLabel} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '24px' }}>
+          <label htmlFor="new-label-name" className="sr-only">New label name</label>
+          <input
+            id="new-label-name"
+            value={newLabelName}
+            onChange={e => setNewLabelName(e.target.value)}
+            placeholder="e.g. Clients/Important or Organizer/Renewals"
+            disabled={!aliasAccountId || creatingLabel}
+            style={{ ...inputStyle, flex: '1 1 260px' }}
+          />
+          <button type="submit" className="btn-primary" disabled={creatingLabel || !aliasAccountId || !newLabelName.trim()} style={{ padding: '8px 20px', fontSize: '0.9rem' }}>
+            <Plus size={15} /> {creatingLabel ? "Creating…" : "Create label"}
+          </button>
+        </form>
+
+        {loadingLabels ? (
+          <div role="status" style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Loading labels…</div>
+        ) : labelsError ? (
+          <div role="alert" style={{ padding: '14px 18px', borderRadius: 'var(--radius-md)', background: 'var(--danger-soft)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <XCircle size={16} /> {labelsError}
+          </div>
+        ) : labels.length === 0 ? (
+          <div style={{ padding: '16px', borderRadius: 'var(--radius-md)', background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--text-secondary)', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Tag size={18} /> No user labels on this account yet. Create one above, or enable a rule and run the audit — rules create their <code>Organizer/*</code> labels automatically.
+          </div>
+        ) : (
+          <>
+            <h4 style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '10px' }}>Labels on this account ({labels.length})</h4>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '320px', overflowY: 'auto' }}>
+              {labels.map(label => (
+                <li key={label.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 12px', border: '1px solid var(--glass-border)', borderRadius: '8px', background: 'var(--glass-bg)', minWidth: 0 }}>
+                  <span className="lm-chip" title={label.name} style={labelChipStyle(label)}>{label.name}</span>
+                  {label.name?.startsWith('Organizer/') && (
+                    <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>Organizer</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
+        <p style={{ marginTop: '20px', fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+          To assign a label to mail, use the <a href="#organize-categories" style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>Organize Categories / Custom Rules above <ArrowRight size={12} /></a>, then run the audit. Labels can be created here; renaming and deleting them is done in Gmail.
+        </p>
+      </section>
+
+      {/* ── Section 4: Run Audit ── */}
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Run Retroactive Audit</h3>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginBottom: '24px' }}>
@@ -715,7 +871,7 @@ export default function SettingsButtons() {
         {enabledCount === 0 && <p style={{ marginTop: '10px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Enable at least one category or custom rule first.</p>}
       </section>
 
-      {/* ── Section 4: Signature ── */}
+      {/* ── Section 5: Signature ── */}
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>Email Signature</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>Appended to every email sent from Linear Mail.</p>
@@ -741,11 +897,11 @@ export default function SettingsButtons() {
         </form>
       </section>
 
-      {/* ── Section 5: Send-As Alias ── */}
+      {/* ── Section 6: Send-As Alias ── */}
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>From identities & SMTP</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>
-          Aliases are stored by Linear Mail, not in Gmail Send-as (which Google retires in January 2027). Gmail-hosted aliases send through the Gmail API; domain aliases need an SMTP credential.
+          Aliases are stored by Linear Mail, not in Gmail Send-as (which Google retires in January 2027). Gmail-hosted aliases send through the Gmail API; domain aliases need an SMTP credential. From identities are sender addresses only — they do not create Gmail labels; manage those in <a href="#labels-and-tags" style={{ color: 'var(--accent)' }}>Labels &amp; tags</a>.
         </p>
         <form onSubmit={handleAddAlias} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '480px' }}>
           <div>
@@ -854,3 +1010,16 @@ const inputStyle = {
   fontSize: '0.9rem',
   fontFamily: 'inherit',
 };
+
+// Gmail supplies each label's own colours; token fallbacks keep chips legible
+// in both themes when Gmail returns a transparent/default colour.
+const labelChipStyle = (label) => ({
+  backgroundColor: label?.color?.backgroundColor || 'var(--accent-soft)',
+  color: label?.color?.textColor || 'var(--text-primary)',
+  maxWidth: '100%',
+  whiteSpace: 'normal',
+  overflow: 'visible',
+  textOverflow: 'clip',
+  fontSize: '0.78rem',
+  padding: '3px 9px',
+});

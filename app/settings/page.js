@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Suspense } from "react";
 import SettingsButtons from "./SettingsButtons";
-import { ChevronLeft } from "../../components/Icons.js";
+import { ChevronLeft, Tag } from "../../components/Icons.js";
 
 export default async function SettingsPage() {
   const session = await getServerSession(authOptions);
@@ -19,12 +19,15 @@ export default async function SettingsPage() {
           <Link href="/inbox" style={{ padding: '10px 12px', color: 'var(--text-secondary)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <ChevronLeft size={15} /> Back to Inbox
           </Link>
+          <a href="#labels-and-tags" style={{ padding: '10px 12px', color: 'var(--text-secondary)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Tag size={15} /> Labels &amp; tags
+          </a>
         </nav>
       </aside>
 
       {/* Main Content */}
       <main className="settings-main">
-        <h1 style={{ fontSize: '2.5rem', marginBottom: '32px', fontFamily: 'var(--font-display)' }}>Rules Engine &amp; Audit</h1>
+        <h1 style={{ fontSize: '2.5rem', marginBottom: '32px', fontFamily: 'var(--font-display)' }}>Rules, labels &amp; audit</h1>
         <Suspense fallback={<div role="status" style={{ color: 'var(--text-secondary)' }}>Loading settings…</div>}>
           <SettingsButtons />
         </Suspense>

@@ -83,36 +83,72 @@ function findSpaceQuery(spaces, name) {
 
 /* -------------------------------------------------------------- html message */
 
-// Email HTML is rendered in a same-origin-but-scriptless sandbox. The height is
-// re-fitted with a ResizeObserver because remote images often load after `load`.
+// Email HTML is rendered in a same-origin-but-scriptless sandbox. The iframe
+// starts at a small minimum height and is measured both ways (shrink and grow)
+// with a ResizeObserver, so a mail with empty leading markup never leaves a
+// large blank block above the body.
+const MESSAGE_FRAME_MIN_HEIGHT = 120;
+
 function HtmlMessage({ html, messageId }) {
   const frameRef = useRef(null);
 
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return undefined;
-    let observer = null;
-    let observedBody = null;
-    const fit = () => {
+    const rootStyle = getComputedStyle(document.documentElement);
+    const token = (name) => rootStyle.getPropertyValue(name).trim();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    const observed = new Set();
+
+    // The iframe is its own document, so parent CSS variables do not inherit.
+    // Push the theme tokens in explicitly, and re-apply on every (re)load.
+    function applyTheme() {
       try {
         const doc = frame.contentDocument;
-        const h = Math.max(doc?.documentElement?.scrollHeight || 0, doc?.body?.scrollHeight || 0);
-        const next = `${h + 32}px`;
+        if (!doc?.head) return;
+        let style = doc.getElementById("lm-message-theme");
+        if (!style) {
+          style = doc.createElement("style");
+          style.id = "lm-message-theme";
+          doc.head.appendChild(style);
+        }
+        style.textContent =
+          `:root { color-scheme: ${document.body.classList.contains("light-mode") ? "light" : "dark"}; } ` +
+          `body { background: ${token("--bg-surface")}; color: ${token("--text-primary")}; } ` +
+          `a { color: ${token("--accent")}; }`;
+      } catch {
+        // The same-origin sandbox normally permits this; keep defaults otherwise.
+      }
+    }
+
+    function fit() {
+      try {
+        const doc = frame.contentDocument;
+        const measured = Math.max(
+          doc?.documentElement?.scrollHeight || 0,
+          doc?.body?.scrollHeight || 0
+        );
+        const next = `${Math.max(MESSAGE_FRAME_MIN_HEIGHT, measured + 16)}px`;
         if (frame.style.height !== next) frame.style.height = next;
-        if (doc?.body && doc.body !== observedBody && typeof ResizeObserver !== "undefined") {
-          observer?.disconnect();
-          observer = new ResizeObserver(fit);
-          observer.observe(doc.body);
-          observedBody = doc.body;
+        if (observer && doc) {
+          for (const target of [doc.body, doc.documentElement]) {
+            if (target && !observed.has(target)) {
+              observed.add(target);
+              observer.observe(target);
+            }
+          }
         }
       } catch {
         // Cross-origin content: keep the minimum height.
       }
-    };
+    }
+
+    const onLoad = () => { applyTheme(); fit(); };
+    applyTheme();
     fit();
-    frame.addEventListener("load", fit);
+    frame.addEventListener("load", onLoad);
     return () => {
-      frame.removeEventListener("load", fit);
+      frame.removeEventListener("load", onLoad);
       observer?.disconnect();
     };
   }, [html]);
@@ -123,8 +159,8 @@ function HtmlMessage({ html, messageId }) {
       title={`Message ${messageId || "body"}`}
       sandbox="allow-same-origin"
       referrerPolicy="no-referrer"
-      srcDoc={`<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #170f00; background-color: #ffffff; padding: 24px; margin: 0; word-wrap: break-word; } a { color: #0b5cad; text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${html}</body></html>`}
-      style={{ width: "100%", height: "0", minHeight: "200px", border: "none", background: "#ffffff", display: "block" }}
+      srcDoc={`<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; padding: 16px 20px; margin: 0; word-wrap: break-word; } a { text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${html}</body></html>`}
+      style={{ width: "100%", height: `${MESSAGE_FRAME_MIN_HEIGHT}px`, minHeight: `${MESSAGE_FRAME_MIN_HEIGHT}px`, border: "none", background: "transparent", display: "block" }}
     />
   );
 }
@@ -157,6 +193,10 @@ export default function InboxPage() {
   const [undoToast, setUndoToast] = useState("");
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const [bulkMoveMenuOpen, setBulkMoveMenuOpen] = useState(false);
+  // Touch-only devices reveal a row's quick actions on the first tap instead of
+  // showing four buttons on every row. Mouse/keyboard use CSS hover/focus.
+  const [touchRevealedId, setTouchRevealedId] = useState(null);
   const [userLabels, setUserLabels] = useState([]);
   const [newLabelName, setNewLabelName] = useState("");
   const [creatingLabel, setCreatingLabel] = useState(false);
@@ -378,6 +418,7 @@ export default function InboxPage() {
         setLoading(false);
         if (!preserveActive) {
           setSelectedEmails([]);
+          setTouchRevealedId(null);
           setNextPageToken(null);
           setShowSubscriptions(false);
           setSubscriptions(null);
@@ -391,6 +432,7 @@ export default function InboxPage() {
 
     setLoading(true);
     setSelectedEmails([]);
+    setTouchRevealedId(null);
     setNextPageToken(null);
     setShowSubscriptions(false);
     setSubscriptions(null);
@@ -1270,6 +1312,49 @@ export default function InboxPage() {
     }
   };
 
+  const handleSpamSelected = async () => {
+    if (!selectedEmails.length) return;
+    setIsDeleting(true);
+    try {
+      const res = await fetch("/api/gmail/spam", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
+      });
+      if (!res.ok) throw new Error("Spam failed");
+      showToast(`${selectedEmails.length} messages marked as spam`);
+      if (selectedEmails.includes(activeEmail?.id)) closeReader();
+      setSelectedEmails([]);
+      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
+    } catch {
+      showToast("Error marking messages as spam");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleMoveSelected = async (labelId) => {
+    if (!selectedEmails.length || !labelId) return;
+    setIsDeleting(true);
+    try {
+      const res = await fetch("/api/gmail/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails), labelId }),
+      });
+      if (!res.ok) throw new Error("Move failed");
+      showToast(`${selectedEmails.length} messages moved`);
+      if (selectedEmails.includes(activeEmail?.id)) closeReader();
+      setSelectedEmails([]);
+      setBulkMoveMenuOpen(false);
+      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
+    } catch {
+      showToast("Error moving messages");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const handleDeleteAll = async () => {
     if (!activeLabelId) return;
     if (!window.confirm(`Move ALL emails in "${space}" to Trash? You can recover them from Trash within 30 days.`)) return;
@@ -1387,13 +1472,13 @@ export default function InboxPage() {
       .filter((id) => !SYSTEM_LABELS.has(id) && labelColors[id])
       .slice(0, LABEL_CHIP_LIMIT);
 
-  const renderChip = (id) => {
+  const renderChip = (id, extraClass = "") => {
     const meta = labelColors[id];
     return (
       <span
         key={id}
         title={meta.name}
-        className="lm-chip"
+        className={`lm-chip${extraClass ? ` ${extraClass}` : ""}`}
         style={{ backgroundColor: meta.backgroundColor, color: meta.textColor }}
       >
         {meta.name}
@@ -1406,6 +1491,9 @@ export default function InboxPage() {
   /* -------------------------------------------------------------- reading pane */
 
   const activeLabelChips = activeEmail ? labelChipsFor(activeEmail) : [];
+  const activeExtraChips = activeEmail
+    ? (activeEmail.labelIds || []).filter((id) => !SYSTEM_LABELS.has(id) && labelColors[id]).length - activeLabelChips.length
+    : 0;
 
   const readerContent = activeEmail?.isLoading ? (
     <div className="flex-center" style={{ minHeight: "240px", color: "var(--text-secondary)" }}>
@@ -1438,19 +1526,18 @@ export default function InboxPage() {
       }}
     />
   ) : activeEmail ? (
-    <div style={{ display: "flex", flexDirection: "column", gap: "16px", paddingBottom: "32px" }}>
-      {/* Compact header */}
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--text-muted)", fontSize: "0.78rem", flexWrap: "wrap" }}>
+    <div className="lm-reader-stack">
+      <div className="lm-reader-breadcrumb">
         <span>{space}</span>
         <span aria-hidden="true">/</span>
-        <span style={{ color: "var(--text-secondary)" }}>Message</span>
+        <span className="lm-reader-breadcrumb-current">Message</span>
         <button
           type="button"
           className="lm-icon-btn"
           aria-label={readerMode === "full" ? "Exit full screen" : "Enter full screen"}
           title={readerMode === "full" ? "Exit full screen (F)" : "Full screen (F)"}
           onClick={() => setReaderMode((m) => (m === "full" ? "pane" : "full"))}
-          style={{ marginLeft: "auto", width: "30px", height: "30px" }}
+          style={{ marginLeft: "auto", width: "28px", height: "28px" }}
         >
           {readerMode === "full" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
         </button>
@@ -1473,7 +1560,7 @@ export default function InboxPage() {
         <ChevronLeft size={15} /> Back to {space}
       </button>
 
-      <div style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
+      <div className="lm-reader-title-row">
         <button
           type="button"
           className="lm-icon-btn"
@@ -1481,30 +1568,29 @@ export default function InboxPage() {
           title={activeEmail.isStarred ? "Remove star" : "Star message"}
           aria-pressed={!!activeEmail.isStarred}
           onClick={() => handleToggleStar(activeEmail)}
-          style={{ border: "none", color: activeEmail.isStarred ? "var(--warning)" : "var(--text-secondary)", flexShrink: 0 }}
+          style={{ border: "none", width: "28px", height: "28px", color: activeEmail.isStarred ? "var(--warning)" : "var(--text-secondary)" }}
         >
-          <Star size={18} filled={!!activeEmail.isStarred} />
+          <Star size={16} filled={!!activeEmail.isStarred} />
         </button>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <h2 style={{ fontSize: "1.35rem", fontWeight: 600, lineHeight: 1.3, margin: 0, color: "var(--text-primary)" }}>
-            {activeEmail.subject}
-          </h2>
-          <div style={{ color: "var(--text-secondary)", fontSize: "0.85rem", marginTop: "4px" }}>
-            {activeEmail.from} → {activeEmail.to || "(No recipient)"} · {relativeDate(activeEmail.date)}
+        <div className="lm-reader-header">
+          <h2 className="lm-reader-subject" title={activeEmail.subject}>{activeEmail.subject}</h2>
+          <div className="lm-reader-meta">
+            <span
+              className="lm-reader-participants"
+              title={`${activeEmail.from} → ${activeEmail.to || "(No recipient)"} · ${relativeDate(activeEmail.date)}`}
+            >
+              {activeEmail.from} → {activeEmail.to || "(No recipient)"} · {relativeDate(activeEmail.date)}
+            </span>
+            {activeLabelChips.map((id) => renderChip(id, "lm-reader-chip"))}
+            {activeExtraChips > 0 && (
+              <span className="lm-chip lm-reader-chip" title={`${activeExtraChips} more labels`}>+{activeExtraChips}</span>
+            )}
           </div>
-          {activeLabelChips.length > 0 && (
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
-              {activeLabelChips.map(renderChip)}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Icon-only toolbar on the left, subtle destructive action on the right */}
-      <div
-        className="lm-toolbar"
-        style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px", borderRadius: "var(--radius-lg)", flexWrap: "wrap" }}
-      >
+      {/* One non-wrapping row of small icon buttons; delete stays quiet at the right */}
+      <div className="lm-reader-toolbar">
         <div style={{ position: "relative" }}>
           <button
             type="button"
@@ -1514,7 +1600,7 @@ export default function InboxPage() {
             aria-expanded={snoozeMenuOpen}
             onClick={() => setSnoozeMenuOpen((v) => !v)}
           >
-            <Clock size={16} />
+            <Clock size={15} />
           </button>
           {snoozeMenuOpen && (
             <div className="pop-in lm-menu" role="menu">
@@ -1536,7 +1622,7 @@ export default function InboxPage() {
               setMoveMenuOpen((v) => !v);
             }}
           >
-            <Folder size={16} />
+            <Folder size={15} />
           </button>
           {moveMenuOpen && (
             <div className="pop-in lm-menu" role="menu">
@@ -1559,6 +1645,7 @@ export default function InboxPage() {
             </div>
           )}
         </div>
+        <span className="lm-toolbar-divider" aria-hidden="true" />
         <button
           type="button"
           className="lm-icon-btn"
@@ -1568,25 +1655,23 @@ export default function InboxPage() {
           onClick={() => handleToggleImportant(activeEmail)}
           style={{ color: activeEmail.isImportant ? "var(--warning)" : undefined }}
         >
-          <Important size={16} filled={!!activeEmail.isImportant} />
+          <Important size={15} filled={!!activeEmail.isImportant} />
         </button>
         <button type="button" className="lm-icon-btn" aria-label="Mark as spam" title="Spam" onClick={() => handleSpamEmail(activeEmail)}>
-          <ShieldAlert size={16} />
+          <ShieldAlert size={15} />
         </button>
         <button type="button" className="lm-icon-btn" aria-label="Archive message" title="Archive (E)" onClick={() => handleArchiveEmail(activeEmail)}>
-          <Archive size={16} />
+          <Archive size={15} />
         </button>
+        <span className="lm-toolbar-divider" aria-hidden="true" />
         <button
           type="button"
+          className="lm-reader-delete"
           aria-label="Move message to Trash"
           title="Delete"
           onClick={() => handleDeleteEmail(activeEmail)}
-          style={{
-            marginLeft: "auto", background: "transparent", border: "none",
-            color: "var(--danger)", cursor: "pointer", fontSize: "0.82rem", padding: "6px 8px",
-          }}
         >
-          Delete
+          <Trash2 size={14} /> Delete
         </button>
       </div>
 
@@ -1636,13 +1721,11 @@ export default function InboxPage() {
               <span>{relativeDate(msg.date)}</span>
             </div>
           </div>
-          <div style={{ background: "var(--bg-surface)" }}>
+          <div className="lm-message-body">
             {msg.html ? (
               <HtmlMessage html={msg.html} messageId={msg.id} />
             ) : (
-              <pre style={{ padding: "24px", whiteSpace: "pre-wrap", fontFamily: "inherit", color: "var(--text-primary)", margin: 0, lineHeight: 1.6 }}>
-                {msg.text}
-              </pre>
+              <pre className="lm-plain-body">{msg.text}</pre>
             )}
           </div>
           {msg.attachments?.length > 0 && (
@@ -1678,21 +1761,24 @@ export default function InboxPage() {
       ))}
 
       {activeEmail.threadMessages?.length > 0 && (
-        <AIAssistant
-          key={activeEmail.id}
-          emailContent={activeEmail.threadMessages.map((m) => m.text || m.html?.replace(/<[^>]+>/g, "")).join("\n")}
-          onAction={(action, result) => {
-            if (action === "reply") openReply(activeEmail, result);
-          }}
-        />
+        <div className="lm-ai-compact">
+          <AIAssistant
+            key={activeEmail.id}
+            emailContent={activeEmail.threadMessages.map((m) => m.text || m.html?.replace(/<[^>]+>/g, "")).join("\n")}
+            onAction={(action, result) => {
+              if (action === "reply") openReply(activeEmail, result);
+            }}
+          />
+        </div>
       )}
 
-      <div style={{ display: "flex", gap: "12px" }}>
-        <button type="button" className="btn-primary" onClick={() => openReply(activeEmail)} style={{ fontSize: "0.88rem", padding: "8px 16px" }}>
-          <Reply size={15} /> Reply
+      <div className="lm-reader-action-row">
+        <button type="button" className="lm-reader-chip-btn lm-reader-chip-btn--primary" onClick={() => openReply(activeEmail)}>
+          <Reply size={14} /> Reply
         </button>
         <button
           type="button"
+          className="lm-reader-chip-btn"
           onClick={() => {
             const lastMsg = activeEmail.threadMessages?.[activeEmail.threadMessages.length - 1] || activeEmail;
             setComposeTo("");
@@ -1703,9 +1789,8 @@ export default function InboxPage() {
             setComposeAccountId(activeEmail.accountId || activeAccountId);
             setComposeOpen(true);
           }}
-          style={{ background: "var(--glass-bg)", color: "var(--text-primary)", border: "1px solid var(--glass-border)", padding: "8px 16px", borderRadius: "var(--radius-lg)", fontWeight: 500, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.88rem" }}
         >
-          <Forward size={15} /> Forward
+          <Forward size={14} /> Forward
         </button>
       </div>
     </div>
@@ -1896,45 +1981,74 @@ export default function InboxPage() {
         )}
 
         {!loading && emails.length > 0 && (
-          <div style={{ padding: "8px 16px", display: "flex", alignItems: "center", gap: "12px", borderBottom: "1px solid var(--glass-border)", background: "var(--bg-surface)" }}>
+          <div className="lm-bulk-bar">
             <input
               type="checkbox"
               aria-label="Select all messages"
               checked={allSelected}
               onChange={toggleSelectAll}
-              style={{ width: "16px", height: "16px", cursor: "pointer" }}
+              style={{ width: "16px", height: "16px", cursor: "pointer", flexShrink: 0 }}
             />
-            {selectedEmails.length > 0 ? (
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flex: 1, flexWrap: "wrap" }}>
-                <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>{selectedEmails.length} selected</span>
+            <span className="lm-bulk-count">
+              {selectedEmails.length > 0 ? `${selectedEmails.length} selected` : "Select all"}
+            </span>
+            {selectedEmails.length > 0 && (
+              <div className="lm-bulk-actions">
                 {isTrashSpace ? (
                   <>
-                    <button type="button" className="lm-toolbar-btn" onClick={handleRestoreSelected} disabled={isDeleting}>
-                      <Refresh size={14} /> Restore
+                    <button type="button" className="lm-bulk-btn" aria-label="Restore selected messages" title="Restore" onClick={handleRestoreSelected} disabled={isDeleting}>
+                      <Refresh size={15} />
                     </button>
-                    <button type="button" className="lm-toolbar-btn" onClick={handlePermanentDelete} disabled={isDeleting} style={{ color: "var(--danger)" }}>
-                      <Trash2 size={14} /> Delete forever
+                    <button type="button" className="lm-bulk-btn lm-bulk-btn--danger" aria-label="Delete selected messages forever" title="Delete forever" onClick={handlePermanentDelete} disabled={isDeleting}>
+                      <Trash2 size={14} /><span>Delete forever</span>
                     </button>
                   </>
                 ) : (
                   <>
-                    <button type="button" className="lm-toolbar-btn" onClick={handleMarkReadSelected} disabled={isDeleting}>
-                      <MailOpen size={14} /> Read
+                    <button type="button" className="lm-bulk-btn" aria-label="Mark selected as read" title="Read" onClick={handleMarkReadSelected} disabled={isDeleting}>
+                      <MailOpen size={15} />
                     </button>
-                    <button type="button" className="lm-toolbar-btn" onClick={handleMarkUnreadSelected} disabled={isDeleting}>
-                      <Mail size={14} /> Unread
+                    <button type="button" className="lm-bulk-btn" aria-label="Mark selected as unread" title="Unread" onClick={handleMarkUnreadSelected} disabled={isDeleting}>
+                      <Mail size={15} />
                     </button>
-                    <button type="button" className="lm-toolbar-btn" onClick={handleArchiveSelected} disabled={isDeleting}>
-                      <Archive size={14} /> Archive
+                    <button type="button" className="lm-bulk-btn" aria-label="Archive selected messages" title="Archive" onClick={handleArchiveSelected} disabled={isDeleting}>
+                      <Archive size={15} />
                     </button>
-                    <button type="button" className="lm-toolbar-btn" onClick={handleDeleteSelected} disabled={isDeleting} style={{ color: "var(--danger)" }}>
-                      <Trash2 size={14} /> Trash
+                    <button type="button" className="lm-bulk-btn" aria-label="Mark selected as spam" title="Spam" onClick={handleSpamSelected} disabled={isDeleting}>
+                      <ShieldAlert size={15} />
+                    </button>
+                    <div style={{ position: "relative", flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="lm-bulk-btn"
+                        aria-label="Move selected messages"
+                        title="Move"
+                        aria-expanded={bulkMoveMenuOpen}
+                        onClick={() => {
+                          if (!bulkMoveMenuOpen) loadLabelColors(activeAccountId);
+                          setBulkMoveMenuOpen((v) => !v);
+                        }}
+                        disabled={isDeleting}
+                      >
+                        <Folder size={15} />
+                      </button>
+                      {bulkMoveMenuOpen && (
+                        <div className="pop-in lm-menu" role="menu">
+                          {userLabels.length === 0 && (
+                            <button type="button" role="menuitem" disabled>No labels yet</button>
+                          )}
+                          {userLabels.map((label) => (
+                            <button key={label.id} type="button" role="menuitem" onClick={() => handleMoveSelected(label.id)}>{label.name}</button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <button type="button" className="lm-bulk-btn lm-bulk-btn--danger" aria-label="Move selected messages to Trash" title="Trash" onClick={handleDeleteSelected} disabled={isDeleting}>
+                      <Trash2 size={14} /><span>Trash</span>
                     </button>
                   </>
                 )}
               </div>
-            ) : (
-              <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)" }}>Select all</span>
             )}
           </div>
         )}
@@ -1976,7 +2090,13 @@ export default function InboxPage() {
                 const isActive = activeEmail?.id === email.id;
                 const isFocused = focusedIndex === index;
                 const chips = labelChipsFor(email);
-                const extraChips = (email.labelIds || []).filter((id) => !SYSTEM_LABELS.has(id) && labelColors[id]).length - chips.length;
+                const rowChip = chips[0] || null;
+                const allLabelCount = (email.labelIds || []).filter((id) => !SYSTEM_LABELS.has(id) && labelColors[id]).length;
+                const rowExtraChips = Math.max(0, allLabelCount - (rowChip ? 1 : 0));
+                const accountDomain = activeAccountId === "unified"
+                  ? (accounts.find((a) => a.id === email.accountId)?.email?.split("@")[1]?.split(".")[0] || "")
+                  : "";
+                const touchRevealed = touchRevealedId === email.id;
 
                 return (
                   <div
@@ -1988,7 +2108,17 @@ export default function InboxPage() {
                     aria-selected={isSelected}
                     aria-label={`${email.isUnread ? "Unread, " : ""}${displayParticipant}, ${email.subject}`}
                     data-row-index={index}
-                    onClick={() => handleEmailClick(email, index)}
+                    data-actions-open={touchRevealed ? "true" : undefined}
+                    onClick={() => {
+                      // On touch-only devices the first tap reveals quick actions
+                      // instead of showing four buttons on every row.
+                      if (!touchRevealed && typeof window !== "undefined" && window.matchMedia("(hover: none)").matches) {
+                        setTouchRevealedId(email.id);
+                        return;
+                      }
+                      setTouchRevealedId(null);
+                      handleEmailClick(email, index);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
@@ -2056,7 +2186,7 @@ export default function InboxPage() {
                       }}>
                         {email.subject}
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                      <div className="lm-row-snippet-line">
                         {isSentSpace && email.isOpened && (
                           <span title={`Read at ${new Date(email.openedAt).toLocaleString()}`} style={{ color: "var(--info)", display: "inline-flex", flexShrink: 0 }}><CheckCheck size={13} /></span>
                         )}
@@ -2066,16 +2196,12 @@ export default function InboxPage() {
                         {email.isImportant && (
                           <span title="Important" style={{ color: "var(--warning)", display: "inline-flex", flexShrink: 0 }}><Important size={13} filled /></span>
                         )}
-                        {activeAccountId === "unified" && (() => {
-                          const acct = accounts.find((a) => a.id === email.accountId);
-                          const name = acct?.email?.split("@")[1]?.split(".")[0];
-                          return name ? <span className="lm-chip" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>{name}</span> : null;
-                        })()}
-                        <span style={{ color: "var(--text-secondary)", fontSize: "0.76rem", lineHeight: 1.35, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>
+                        {accountDomain && <span className="lm-row-domain">{accountDomain}</span>}
+                        <span className="lm-row-snippet" title={(email.preview || email.snippet || "").replace(/&quot;/g, '"')}>
                           {(email.preview || email.snippet || "").replace(/&quot;/g, '"')}
                         </span>
-                        {chips.map(renderChip)}
-                        {extraChips > 0 && <span className="lm-chip" title={`${extraChips} more labels`}>+{extraChips}</span>}
+                        {rowChip && renderChip(rowChip, "lm-row-chip")}
+                        {rowExtraChips > 0 && <span className="lm-chip lm-row-chip" title={`${rowExtraChips} more labels`}>+{rowExtraChips}</span>}
                       </div>
                     </div>
                   </div>
