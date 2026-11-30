@@ -1,6 +1,13 @@
 # Linear Mail design system
 
-> 2026-11-30 update: the message list is windowed at a fixed 92px row height with
+> 2026-11-30 second update: the list is now 72px rows (`.email-row`), the
+> sidebar uses a compact 32px icon rail, all icons come from `components/Icons.js`
+> (no emoji), label chips use Gmail label colours from `/api/gmail/labels`, and
+> the reading pane has a full-screen mode (`.lm-full-reader`, `f` shortcut,
+> Escape exits full before closing the message). The inbox fetch is single on
+> mount and quota-safe; counts refresh via one `afterMailMutation()` helper.
+>
+> 2026-11-30 first update: the message list is windowed at a fixed 92px row height with
 > 6-row overscan (`.email-list-window` / `.email-list-spacer` in `globals.css`);
 > keyboard j/k uses absolute row indices and scrolls the focused row into view.
 > The ⌘/Ctrl+K palette now combines commands with debounced Gmail search results

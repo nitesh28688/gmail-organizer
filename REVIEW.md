@@ -153,6 +153,17 @@ Gates that still apply: no paid signup/Workspace purchase without a fresh decisi
 
 ---
 
+## 4B. Classier UI + inbox correctness pass (2026-11-30, owner reported explicit defects)
+
+Owner complaints: "Couldn't load inbox" on Unread/Linear Ventures; stale unread counts after deleting 3 emails; slow message loading; oversized sidebar footer; ugly emoji icons; no full-screen message view.
+
+Implemented:
+- **Quota root cause:** `lib/gmail.js` now masks `messages.list` fields and fetches metadata with concurrency 4 + bounded retry (quota 403 now treated as transient) instead of 50 parallel `messages.get` calls. `/api/gmail/contacts` caches 10 min and uses 30 messages; `/api/gmail/counts` caches 30s, caps concurrency at 5, uses field masks and returns `null` (not `0`) on failure. New lightweight `/api/search` (≤8 metadata gets) backs the ⌘K palette.
+- **Unread/space bug:** one inbox fetch per transition; the stale-closure unread effect was guarded; subspace queries resolved from `/api/gmail/spaces` instead of the bogus `Organizer/<alias>` fallback; failures keep the previous list and show a retry banner with backoff.
+- **Stale counts:** one `afterMailMutation()` helper (invalidate cache + `refreshCounts` + optional refetch) installed on 22 mutation paths, including the exact row-trash case; ping path invalidates and refreshes too.
+- **Design:** `components/Icons.js` (~50 inline SVGs, currentColor) replaces all emoji/glyphs; sidebar chrome compacted to a 32px icon rail with in-app Add Account confirmation; 72px rows with relative dates, coloured label chips and hover/focus SVG actions; reading pane uses tokens with a sandboxed iframe and ResizeObserver; full-screen reader with Maximize/Minimize, `f` shortcut, Escape precedence and focus return; ComposeModal is a proper dialog with focus trap.
+- **Live verification:** zero console errors; 23 virtual rows; label chip `Nanoliss/nitesh` rendered; Unread + Linear Ventures produced **no error state**; full-screen overlay measured 1347×754 with Exit button, Escape returned to pane; no quota errors in the post-deploy log window.
+
 ## 4A. Linear Console integration readiness (assessed 2026-11-30)
 
 The owner wants Linear Mail usable from inside `C:\Users\mulch\Downloads\Projects\linear-console`. **Not ready yet.** Measured facts:
