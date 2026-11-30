@@ -22,20 +22,22 @@ Copy this whole file as the first message of the new Linear Mail session. It is 
 ### Repo and stack
 - Path: `C:\Users\mulch\Downloads\Projects\gmail-organizer-web`; package name `linear-mail`, version `0.1.0`.
 - Next 16.2.9 (Turbopack), React 19.2.4, next-auth 4.24.14, Prisma 6.19.3, `googleapis`, `nodemailer`, `@google/generative-ai`, TipTap, Playwright. Local Node v24.15.0.
-- Git HEAD at inspection: `99c0d7a` (`Record readable-mail verification and production fix`). **One uncommitted change** in `app/inbox/InboxClient.js` (readable-mail CSS selector list). Do not overwrite it — commit it or preserve it deliberately.
+- **Check `git log --oneline -1` and `git status --short` at session start and use the actual values as the baseline — do not assume a SHA from this document.** When this prompt was finalised (2026-12-01) HEAD was `3f2e71c` and the working tree was clean. The earlier `99c0d7a` / "one uncommitted InboxClient change" note was stale and has been removed.
 - `prisma/dev.db` is no longer tracked; `.gitignore` covers `*.db` and `*.db-journal`. Git-history rewrite for the old token-shaped data remains an **owner decision — do not do it**.
 - Scripts: `dev`, `build` = `npx prisma generate && npx prisma db push && next build`, `start`, `lint` = `eslint`, `test` = `node --test tests/*.test.mjs`, `test:e2e` = `playwright test`.
-- Measured gates before this work: `npm test` 7/7, `npm run lint` 0 errors / 9 warnings, `npx next build` passes (~49 pages). Every change must keep these green.
+- Measured gates when this prompt was finalised: `npm test` 7/7, `npm run lint` 0 errors / **6 warnings**, `npx next build` passes (**53 pages**). Re-measure at session start; every change must keep them green.
 
 ### Mail path — working, freeze it
-- **CORRECTION 2026-12-01:** "Send As works now, tested" was true at the time, but Google retires third-party Send-as in January 2027 and custom `From:` via `smtp.gmail.com` is now an open risk (see `REVIEW.md` §4E and the migration plan `:45`, `:190`). Keep `resolveIdentity` / `type: "SMTP"` / `sendViaSmtp` behaviourally unchanged — the send path is relay-ready. What must change is the **credential** (swap Gmail auth for a verified domain SMTP relay) and an alias re-link control; that is owner-gated on provider choice + DNS verification. Add regression tests around the existing path meanwhile.
+- **CORRECTION 2026-12-01 (read this before touching the send path):** "Send As works now, tested" was true at the time, but Google retires third-party Send-as in January 2027 and custom `From:` via `smtp.gmail.com` works today only while that verification exists (see `REVIEW.md` §4E and migration plan `:45`, `:190`). **Fresh owner decision: Resend is now the default relay for our two domains; OCI Email Delivery is the fallback.** This overrides the earlier Resend retirement for our mail; Brevo stays retired. Keep `resolveIdentity` / `type: "SMTP"` / `sendViaSmtp` behaviourally unchanged — the send path is relay-ready and needs no code change; what changes is the **stored credential** and the alias re-link control. Nothing has been signed up, no DNS touched, no credential swapped, no send made: still owner-gated. Add regression tests around the existing path meanwhile.
 - `Alias` is the source of truth. `type` is `GMAIL_HOSTED` or `SMTP`; `SmtpCredential` stores `secretCiphertext` encrypted AES-256-GCM via `lib/smtp-crypto.js` with a base64 32-byte `SMTP_CREDENTIAL_KEY`.
 - `lib/gmail.js:660 resolveIdentity()` resolves From **server-side** from `(userId, accountId, aliasId, active)` — no caller-supplied From. `type === "SMTP"` routes to `sendViaSmtp()` (nodemailer, bounded timeouts, BCC-self for a real Sent copy, `SentMessage` row). Everything else uses Gmail API `users.messages.send`.
 - `app/api/gmail/send/route.js` rejects any payload containing `from`, rate-limits 20/min, appends a tracking pixel.
-- SMTP credentials are managed at `app/api/settings/smtp/route.js` (GET/POST/DELETE, owner-checked); secrets are never returned (`publicCredential()`).
+- SMTP credentials are managed at `app/api/settings/smtp/route.js` (**GET/POST/PATCH/DELETE**, owner-checked); `PATCH` edits a credential (blank secret keeps the existing one). Secrets are never returned (`publicCredential()`). Settings UI lists saved credentials with Edit/Revoke and has provider presets (Resend, OCI Email Delivery (Ashburn), Gmail, Outlook, Yahoo, Zoho, Custom).
 - `app/api/gmail/alias/route.js` carries `aliasId`, imports Gmail send-as aliases once, and supports `type: "SMTP"` + `smtpCredentialId`.
 - Local `SMTP Sent` space reads `GET /api/sent`; Console's own back-in-stock mail is a **different path** (`linear-console/src/lib/mailer.ts`) and does not appear there — that is by design. Console has its own custom-`From:` exposure (`mailer.ts:161,164`) and its own `client_integrations` credentials + platform fallback env; see `REVIEW.md` §4F and the migration plan §8. It is a separate repo and needs separate owner approval — do not change it as part of Linear Mail work.
 - DB-backed rate limiting (`lib/rateLimit.js`, `RateLimitCounter`), guarded AI prompts (`app/api/ai/_shared.js`), virtualized list and ⌘K palette are already shipped.
+- **UI/reliability state:** Settings is a tabbed side menu (Smart Categories, Custom Rules, Labels & tags, Run Audit, Signature, From identities & SMTP, Preferences); the BCC-self toggle lives in Preferences and is on by default. Compose autosave creates a real Gmail draft; the 20s undo-send window keeps it and draft deletion is awaited before the count refreshes. Inbox uses cached instant display + explicit revalidation on mutation/visibility (no background fetch on every folder switch — that caused lag). A thin top progress bar gives navigation feedback; no "Loading settings" fallback.
+- **Code gap to know about:** there is **no alias-edit control** — only Add (plus list). Re-linking the 7 aliases to a new relay credential requires either delete/re-add, or building an edit/re-link control (small change to `app/api/gmail/alias/route.js` + Settings UI). Do not attempt a credential swap before this is resolved.
 
 ### Deployment / external state
 - Currently deployed on **Vercel**, project `gmail-organizer`, public URL `https://mail.linearventures.in`. Vercel deployment protection (`vercel_authentication`) is on — this is the blocker for embedding.
@@ -84,10 +86,11 @@ Copy this whole file as the first message of the new Linear Mail session. It is 
 
 ## 2. Goal and non-goals
 
-**Goal:** Linear Mail runs on Ashburn as a normal self-hosted service, keeps working standalone at `https://mail.linearventures.in`, and can additionally be embedded inside Linear Console so each tenant can read and send their own mail from the Console UI — including working Send As.
+**Goal:** Linear Mail runs on Ashburn as a normal self-hosted service, keeps working standalone at `https://mail.linearventures.in`, and can additionally be embedded inside Linear Console so each tenant can read mail and send with **their own domain `From:` via their own SMTP relay** from the Console UI. Gmail Send-as is retiring in January 2027, so "working Send As" means relay-based custom `From:`, not Gmail's feature.
 
 **Non-goals / hard constraints:**
-- No paid service, no Workspace purchase, no Resend/Brevo revisit.
+- **Current status is research/approval only.** No signup, purchase, DNS change, credential swap, hosting move, or external send until a fresh explicit owner "go". A new session must not infer permission from this document's plans.
+- No paid service or Workspace purchase without a fresh decision. **Resend is the owner-selected default relay for our two domains** (2026-12-01, overriding the earlier retirement); **OCI Email Delivery is our fallback**. Brevo stays retired. Tenants bring their own Resend (or chosen) account — none join ours.
 - Standalone behaviour must not regress after the embed work.
 - No external/customer mail during testing — only owner-controlled addresses.
 - No secrets in chat, logs, code, or commit messages.
@@ -146,7 +149,8 @@ This is a **separate, additive mode**. No credentials or tokens in URLs.
 
 1. **Signed embed token (Console side, separate repo):** mint a short-lived HMAC token with `clientId`, admin `userId`, `email`, `exp`, `nonce`, `impersonating`. Use a dedicated secret in the Console box `.env` (mode 600). The token is delivered to the iframe with `postMessage`, **not** in the URL (avoids logs/referrers).
 2. **Handshake**: iframe loads `?embed=1`; parent posts the token to a fixed origin; child validates `event.origin` against an explicit allowlist, verifies signature + expiry, finds/creates the Linear Mail `User` for that email, and starts a scoped session. Normal Google OAuth sign-in stays untouched for standalone.
-3. **Tenant isolation in Linear Mail**: add a tenant identifier to `User`/`Account`/`Alias`/`SmtpCredential`/`SentMessage`/`EmailTracking`/`ScheduledTask`/`Label`/`Filter`/`AuditRule` (or a single tenant owner row) and scope **every** query by it. A Console admin for tenant A must never see tenant B's linked accounts, aliases, credentials, or mail. Test the negative case explicitly.
+3. **Tenant isolation in Linear Mail (hard dependency — do this before any tenant credential is onboarded)**: add a tenant identifier to `User`/`Account`/`Alias`/`SmtpCredential`/`SentMessage`/`EmailTracking`/`ScheduledTask`/`Label`/`Filter`/`AuditRule` (or a single tenant owner row) and scope **every** query by it. A Console admin for tenant A must never see tenant B's linked accounts, aliases, credentials, or mail. Test the negative case explicitly. Linear Mail today has only one user's identity set; giving a tenant access to `SmtpCredential` before this exists is unsafe.
+   - **Tenant-owned relay onboarding:** after isolation, each tenant verifies their own domain in their own Resend (or chosen) account and supplies a credential stored encrypted in their tenant-scoped `SmtpCredential`. That same credential serves Console's `client_integrations` for nodemailer. Our Resend credential remains separate and may serve the Console platform fallback (`PLATFORM_SMTP_*`) — see `REVIEW.md` §4F and migration plan §8. Inbound stays Cloudflare Email Routing → the tenant's Gmail; Linear Mail reads via the tenant's connected Google account.
 4. **Account linking**: keep `allowDangerousEmailAccountLinking` only with its existing justification (Google verifies email ownership) and `ALLOWED_EMAILS`/`ALLOWED_EMAIL_DOMAINS`; do not widen it. Re-check REVIEW C2/C4 fixes remain in place.
 5. **Impersonation**: recommend embedded mail is read-only or blocked in a Console support session. Carry the `impersonating` flag in the token and enforce it server-side, not just in UI.
 6. **Framing**: set `Content-Security-Policy: frame-ancestors` for the real origins — `https://console.linearventures.in` and the real admin hosts (`admin.nanoliss.com`, `admin.theclosetstory.com`, `admin.gobblebypixie.com`, `admin.sohinirohra.com`, `admin.manecharacter.shop`, `admin.sluinternational.com`, `metareview.linearventures.in`). No fake wildcards. Verify Vercel protection is gone after the self-host cutover.
@@ -185,16 +189,17 @@ The Console is a **separate repo**: `C:\Users\mulch\Downloads\Projects\linear-co
 
 ## 8. Owner actions and decisions — present, do not pre-empt
 
-1. DNS A-record repoint for `mail.linearventures.in` (Vercel → Ashburn).
-2. GitHub App must include `nitesh28688/gmail-organizer` in its installation so push webhooks reach Linear Cloud; Vercel's Git integration for that project must be disconnected/paused.
-3. Caddy vhost addition (backup-first) and DB creation in `pg-mirror`.
-3. Transfer of env values from Vercel to the box `.env`, and ownership/rotation of `SMTP_CREDENTIAL_KEY` and the new embed-signing secret.
-4. Cron choice: systemd timer vs cron-job.org.
-5. Pub/Sub wiring choice after Vercel removal.
-6. Tenant isolation model and which tenant pilots the embed.
-7. Impersonation policy in embedded mail (read-only vs blocked).
-8. Where the mail panel lives inside Console.
-9. Git-history rewrite for the old `prisma/dev.db` token data (separate destructive approval).
+1. **Relay go-ahead (new, highest priority):** approve Resend signup + verification of `nanoliss.com` and `linearventures.in`, and the Cloudflare SPF/DKIM records (present exact values, never execute). OCI is the fallback only if the controlled test fails. No credential, alias re-link, or send until this is approved.
+2. DNS A-record repoint for `mail.linearventures.in` (Vercel → Ashburn).
+3. GitHub App must include `nitesh28688/gmail-organizer` in its installation so push webhooks reach Linear Cloud; Vercel's Git integration for that project must be disconnected/paused.
+4. Caddy vhost addition (backup-first) and DB creation in `pg-mirror`.
+5. Transfer of env values from Vercel to the box `.env`, and ownership/rotation of `SMTP_CREDENTIAL_KEY` and the new embed-signing secret.
+6. Cron choice: systemd timer vs cron-job.org.
+7. Pub/Sub wiring choice after Vercel removal.
+8. **Which tenant pilots the embed** — *open owner decision*. Recommendation: start with the owner-controlled `nanoliss.com` tenant and prove isolation before exposing it to any customer tenant.
+9. **Impersonation policy in embedded mail** — *open owner decision*. Recommendation: read-only (send blocked) in a Console support session; enforce server-side from the token's `impersonating` flag.
+10. **Where the mail panel lives inside Console** — *open owner decision*. Recommendation: a new top-level "Mail" nav item rather than nesting it under Inbox, so the iframe gets a stable panel width.
+11. Git-history rewrite for the old `prisma/dev.db` token data (separate destructive approval).
 
 Do not buy anything, change MX, email a customer, or rewrite history without a fresh explicit "yes".
 
