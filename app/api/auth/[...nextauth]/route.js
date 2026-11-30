@@ -35,9 +35,10 @@ export const authOptions = {
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      // Account linking by email alone lets another Google identity inherit
-      // a user's linked mailboxes. Fail closed instead.
-      allowDangerousEmailAccountLinking: false,
+      // Google is the only provider and verifies email ownership; legacy rows
+      // in this deployment need email-based linking or sign-in fails with
+      // OAuthAccountNotLinked. Restrict with ALLOWED_EMAILS in production.
+      allowDangerousEmailAccountLinking: true,
       authorization: {
         params: {
           prompt: "consent",
