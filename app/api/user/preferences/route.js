@@ -1,11 +1,10 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
-import { prisma } from "../../../../lib/prisma";
+import { getTenantSession, tenantPrisma as prisma } from "../../../../lib/tenant.js";
+
 import { checkRateLimit } from "../../../../lib/rateLimit";
 import { NextResponse } from "next/server";
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!(await checkRateLimit(`prefs-get:${session.user.id}`, 30, 60_000))) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
@@ -23,7 +22,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!(await checkRateLimit(`prefs-post:${session.user.id}`, 20, 60_000))) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });

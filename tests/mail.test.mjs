@@ -69,3 +69,24 @@ test("no plaintext secret appears in the stored bundle", () => {
   const bundle = encryptSecret("super-secret-value");
   assert.equal(bundle.includes("super-secret-value"), false);
 });
+
+test("drafts may omit recipients; sends may not", () => {
+  const draft = buildMime({ ...base, to: "", requireRecipients: false });
+  const raw = Buffer.from(draft.raw, "base64url").toString("utf8");
+  assert.doesNotMatch(raw, /^To:/m);
+  assert.throws(() => buildMime({ ...base, to: "" }), /At least one recipient/);
+});
+
+test("Bcc is present in the raw message and in the SMTP envelope", () => {
+  const mime = buildMime({ ...base, bcc: "bcc@example.com" });
+  const raw = Buffer.from(mime.raw, "base64url").toString("utf8");
+  assert.match(raw, /^Bcc: bcc@example.com\r?$/m);
+  assert.deepEqual(mime.recipients, ["owner@example.com", "bcc@example.com"]);
+});
+
+test("a caller-supplied From field cannot override the resolved identity", () => {
+  const mime = buildMime({ ...base, from: "attacker@example.com" });
+  const raw = Buffer.from(mime.raw, "base64url").toString("utf8");
+  assert.match(raw, /From: Nitesh <hello@nanoliss.com>/);
+  assert.doesNotMatch(raw, /attacker@example.com/);
+});

@@ -1,7 +1,6 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
+import { getTenantSession, tenantPrisma as prisma } from "../../../../lib/tenant.js";
 import { syncSendAsAliases } from "../../../../lib/gmail";
-import { prisma } from "../../../../lib/prisma";
+
 import { NextResponse } from "next/server";
 
 const EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
@@ -28,7 +27,7 @@ function publicAlias(alias) {
 }
 
 export async function GET(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const accountId = new URL(request.url).searchParams.get("accountId");
@@ -68,7 +67,7 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
@@ -115,7 +114,7 @@ export async function POST(request) {
 }
 
 export async function DELETE(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {

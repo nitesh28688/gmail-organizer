@@ -8,8 +8,33 @@ datasource db {
   directUrl = env("POSTGRES_URL")
 }
 
+/// A multi-tenant boundary. `clientId` is the Linear Console client id from
+/// the signed embed token. Standalone sign-ins live in the deterministic
+/// default tenant (see lib/tenant.js). Tenant rows are deliberately NOT under
+/// RLS: they are the bootstrap used to enumerate tenants for system jobs.
+model Tenant {
+  id               String   @id
+  clientId         String   @unique
+  name             String?
+  createdAt        DateTime @default(now())
+
+  users            User[]
+  accounts         Account[]
+  sessions         Session[]
+  labels           Label[]
+  filters          Filter[]
+  aliases          Alias[]
+  smtpCredentials  SmtpCredential[]
+  emailTrackings   EmailTracking[]
+  auditRules       AuditRule[]
+  sentMessages     SentMessage[]
+  rateLimitCounters RateLimitCounter[]
+  scheduledTasks   ScheduledTask[]
+}
+
 model Account {
   id                String  @id @default(cuid())
+  tenantId          String  @default("tenant_default")
   userId            String
   type              String
   provider          String
@@ -27,9 +52,11 @@ model Account {
   gmailWatchExpiry DateTime?
   gmailPushAt      DateTime?
 
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  @@index([tenantId])
   @@index([userId])
 
   aliases         Alias[]
@@ -38,20 +65,27 @@ model Account {
 
 model Session {
   id           String   @id @default(cuid())
+  tenantId     String   @default("tenant_default")
   sessionToken String   @unique
   userId       String
   expires      DateTime
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
 }
 
 model User {
   id            String    @id @default(cuid())
+  tenantId      String    @default("tenant_default")
   name          String?
   email         String?   @unique
   emailVerified DateTime?
   image         String?
   signature     String?   // User's email signature
   smtpBccSelf   Boolean   @default(true) // BCC the sender on third-party SMTP sends so a copy lands in a real mailbox
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   accounts      Account[]
   sessions      Session[]
   labels        Label[]
@@ -62,6 +96,8 @@ model User {
   scheduledTasks ScheduledTask[]
   auditRules     AuditRule[]
   sentMessages   SentMessage[]
+
+  @@index([tenantId])
 }
 
 model VerificationToken {
@@ -74,25 +110,33 @@ model VerificationToken {
 
 model Label {
   id      String   @id @default(cuid())
+  tenantId String  @default("tenant_default")
   name    String
   bg      String?
   fg      String?
   userId  String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   filters Filter[]
+
+  @@index([tenantId])
 }
 
 model Filter {
-  id        String  @id @default(cuid())
+  id        String   @id @default(cuid())
+  tenantId  String   @default("tenant_default")
   to        String?
   from      String?
   subject   String?
-  markRead  Boolean @default(false)
-  skipInbox Boolean @default(false)
+  markRead  Boolean  @default(false)
+  skipInbox Boolean  @default(false)
   labelId   String?
-  label     Label?  @relation(fields: [labelId], references: [id], onDelete: SetNull)
+  label     Label?   @relation(fields: [labelId], references: [id], onDelete: SetNull)
   userId    String
-  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
 }
 
 /// Source of truth for the composer's From identity. Gmail's sendAs API is
@@ -100,6 +144,7 @@ model Filter {
 /// SMTP rows send through an encrypted SmtpCredential.
 model Alias {
   id                 String    @id @default(cuid())
+  tenantId           String    @default("tenant_default")
   sendAsEmail        String
   displayName        String?
   replyToAddress     String?
@@ -113,10 +158,12 @@ model Alias {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   account        Account?        @relation(fields: [accountId], references: [id], onDelete: Cascade)
   smtpCredential SmtpCredential? @relation(fields: [smtpCredentialId], references: [id], onDelete: SetNull)
 
+  @@index([tenantId])
   @@index([accountId, sendAsEmail])
   @@index([userId])
 }
@@ -126,6 +173,7 @@ model Alias {
 /// No plaintext secret is ever stored, logged, or returned by an API.
 model SmtpCredential {
   id               String    @id @default(cuid())
+  tenantId         String    @default("tenant_default")
   userId           String
   accountId        String?
   label            String
@@ -140,15 +188,18 @@ model SmtpCredential {
   updatedAt        DateTime  @updatedAt
   revokedAt        DateTime?
 
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   account Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
   aliases Alias[]
 
+  @@index([tenantId])
   @@index([userId])
 }
 
 model EmailTracking {
   id          String   @id @default(cuid())
+  tenantId    String   @default("tenant_default")
   messageId   String   @unique
   subject     String
   recipient   String
@@ -156,11 +207,15 @@ model EmailTracking {
   openedAt    DateTime?
   createdAt   DateTime @default(now())
   userId      String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
 }
 
 model AuditRule {
   id        String   @id @default(cuid())
+  tenantId  String   @default("tenant_default")
   name      String
   query     String
   labelName String
@@ -168,8 +223,11 @@ model AuditRule {
   markRead  Boolean  @default(false)
   enabled   Boolean  @default(true)
   userId    String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 /// Local copy of mail sent through third-party SMTP (Gmail has no Sent copy
@@ -177,6 +235,7 @@ model AuditRule {
 /// a copy lands in a real mailbox.
 model SentMessage {
   id          String   @id @default(cuid())
+  tenantId    String   @default("tenant_default")
   userId      String
   accountId   String
   aliasId     String?
@@ -188,20 +247,28 @@ model SentMessage {
   messageId   String?
   createdAt   DateTime @default(now())
 
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([tenantId])
   @@index([userId, accountId, createdAt])
 }
 
 model RateLimitCounter {
   id          String   @id @default(cuid())
+  tenantId    String   @default("tenant_default")
   key         String   @unique
   windowStart DateTime
   count       Int      @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
 }
 
 model ScheduledTask {
   id          String   @id @default(cuid())
+  tenantId    String   @default("tenant_default")
   type        String   // "SEND_LATER" or "SNOOZE"
   executeAt   DateTime
   payload     String   // JSON stringified payload
@@ -210,7 +277,9 @@ model ScheduledTask {
   lastError   String?
   createdAt   DateTime @default(now())
   userId      String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([tenantId])
   @@index([status, executeAt])
 }

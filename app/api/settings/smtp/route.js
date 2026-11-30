@@ -1,6 +1,5 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
-import { prisma } from "../../../../lib/prisma";
+import { getTenantSession, tenantPrisma as prisma } from "../../../../lib/tenant.js";
+
 import { encryptSecret, hasSmtpCredentialKey } from "../../../../lib/smtp-crypto";
 import { NextResponse } from "next/server";
 
@@ -30,7 +29,7 @@ function publicCredential(credential) {
 }
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user || !isOwner(session.user.email)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -47,7 +46,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user || !isOwner(session.user.email)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -97,7 +96,7 @@ export async function POST(request) {
 }
 
 export async function PATCH(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user || !isOwner(session.user.email)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -140,7 +139,7 @@ export async function PATCH(request) {
 }
 
 export async function DELETE(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user || !isOwner(session.user.email)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

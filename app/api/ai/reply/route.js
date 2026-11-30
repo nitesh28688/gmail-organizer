@@ -1,6 +1,5 @@
+import { getTenantSession } from "../../../../lib/tenant.js";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { checkRateLimit } from "../../../../lib/rateLimit";
 import {
@@ -13,7 +12,7 @@ import {
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 
 export async function POST(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   if (!(await checkRateLimit(`ai:reply:${session.user.id}`, 10, 60_000))) {

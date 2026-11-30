@@ -1,5 +1,4 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../../api/auth/[...nextauth]/route";
+import { getTenantSession } from "../../../../lib/tenant.js";
 import { getGmailClient, mapWithConcurrency } from "../../../../lib/gmail";
 import { NextResponse } from "next/server";
 
@@ -7,7 +6,7 @@ const cache = new Map();
 const TTL_MS = 10 * 60 * 1000;
 
 export async function GET(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const accountId = new URL(request.url).searchParams.get("accountId") || "default";

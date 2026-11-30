@@ -1,12 +1,11 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
+import { getTenantSession, tenantPrisma as prisma } from "../../../../lib/tenant.js";
 import { getGmailClient } from "../../../../lib/gmail";
-import { prisma } from "../../../../lib/prisma";
+
 import { checkRateLimit } from "../../../../lib/rateLimit";
 import { NextResponse } from "next/server";
 
 export async function POST(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   if (!(await checkRateLimit(`watch:${session.user.id}`, 10, 60_000))) {

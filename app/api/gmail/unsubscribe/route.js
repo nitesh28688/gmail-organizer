@@ -1,6 +1,5 @@
+import { getTenantSession } from "../../../../lib/tenant.js";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
 import { isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { sendEmail } from "../../../../lib/gmail";
@@ -38,7 +37,7 @@ async function safeHttpsUrl(raw) {
 }
 
 export async function POST(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   if (!(await checkRateLimit(`unsubscribe:${session.user.id}`, 10, 60_000))) {

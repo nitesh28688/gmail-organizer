@@ -1,10 +1,9 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../../api/auth/[...nextauth]/route";
+import { getTenantSession } from "../../../../lib/tenant.js";
 import { getGmailClient, buildMime, resolveIdentity } from "../../../../lib/gmail";
 import { NextResponse } from "next/server";
 
 export async function POST(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
@@ -45,7 +44,7 @@ export async function POST(request) {
 }
 
 export async function DELETE(request) {
-  const session = await getServerSession(authOptions);
+  const session = await getTenantSession();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {

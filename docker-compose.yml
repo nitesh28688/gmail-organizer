@@ -1,0 +1,22 @@
+name: linear-mail
+
+services:
+  app:
+    build: .
+    image: linear-mail:latest
+    container_name: linear-mail
+    restart: unless-stopped
+    env_file:
+      - .env
+    networks:
+      - immich_default
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/health', r => { process.exit(r.statusCode === 200 ? 0 : 1) }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+networks:
+  immich_default:
+    external: true
