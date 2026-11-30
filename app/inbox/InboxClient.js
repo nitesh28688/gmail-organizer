@@ -10,7 +10,7 @@ import {
   Archive, Trash2, MailOpen, Star, Refresh, SlidersHorizontal, Keyboard, Menu,
   Inbox, Check, CheckCheck, ChevronLeft, Maximize2, Minimize2, Paperclip,
   Reply, Forward, AlertTriangle, ShieldAlert, Important, Clock, Folder,
-  ClipboardList, Image as ImageIcon, FileText, Tag, Mail,
+  ClipboardList, Image as ImageIcon, FileText, Tag, Mail, Eye, EyeOff,
 } from "../../components/Icons.js";
 
 /* ---------------------------------------------------------------- constants */
@@ -89,7 +89,7 @@ function findSpaceQuery(spaces, name) {
 // large blank block above the body.
 const MESSAGE_FRAME_MIN_HEIGHT = 120;
 
-function HtmlMessage({ html, messageId }) {
+function HtmlMessage({ html, messageId, readable = true }) {
   const frameRef = useRef(null);
 
   useEffect(() => {
@@ -112,10 +112,14 @@ function HtmlMessage({ html, messageId }) {
           style.id = "lm-message-theme";
           doc.head.appendChild(style);
         }
+        const readableCss = readable
+          ? `body, div, table, td, p, span, section, font { background: transparent !important; color: ${token("--text-primary")} !important; } ` +
+            `a { color: ${token("--accent")} !important; }`
+          : "";
         style.textContent =
           `:root { color-scheme: ${document.body.classList.contains("light-mode") ? "light" : "dark"}; } ` +
           `body { background: ${token("--bg-surface")}; color: ${token("--text-primary")}; } ` +
-          `a { color: ${token("--accent")}; }`;
+          `a { color: ${token("--accent")}; } ${readableCss}`;
       } catch {
         // The same-origin sandbox normally permits this; keep defaults otherwise.
       }
@@ -151,7 +155,7 @@ function HtmlMessage({ html, messageId }) {
       frame.removeEventListener("load", onLoad);
       observer?.disconnect();
     };
-  }, [html]);
+  }, [html, readable]);
 
   return (
     <iframe
@@ -181,6 +185,7 @@ export default function InboxPage() {
   const [loading, setLoading] = useState(true);
   const [activeEmail, setActiveEmail] = useState(null);
   const [readerMode, setReaderMode] = useState("pane"); // 'pane' | 'full'
+  const [readableMail, setReadableMail] = useState(true); // neutralise sender CSS for legibility
 
   const activeEmailRef = useRef(null);
   const readerModeRef = useRef("pane");
@@ -1663,6 +1668,16 @@ export default function InboxPage() {
         <button type="button" className="lm-icon-btn" aria-label="Archive message" title="Archive (E)" onClick={() => handleArchiveEmail(activeEmail)}>
           <Archive size={15} />
         </button>
+        <button
+          type="button"
+          className="lm-icon-btn"
+          aria-label={readableMail ? "Show original message styling" : "Use readable message styling"}
+          title={readableMail ? "Show original styling" : "Readable styling"}
+          aria-pressed={readableMail}
+          onClick={() => setReadableMail((v) => !v)}
+        >
+          {readableMail ? <Eye size={15} /> : <EyeOff size={15} />}
+        </button>
         <span className="lm-toolbar-divider" aria-hidden="true" />
         <button
           type="button"
@@ -1723,7 +1738,7 @@ export default function InboxPage() {
           </div>
           <div className="lm-message-body">
             {msg.html ? (
-              <HtmlMessage html={msg.html} messageId={msg.id} />
+              <HtmlMessage html={msg.html} messageId={msg.id} readable={readableMail} />
             ) : (
               <pre className="lm-plain-body">{msg.text}</pre>
             )}
