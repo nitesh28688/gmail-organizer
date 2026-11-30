@@ -119,7 +119,7 @@ function HtmlMessage({ html, messageId, readable = true }) {
           doc.head.appendChild(style);
         }
         const readableCss = readable
-          ? `body, div, table, td, th, p, span, section, font, li, h1, h2, h3, h4, blockquote { background: transparent !important; color: ${token("--text-primary")} !important; opacity: 1 !important; } ` +
+          ? `body, div, table, thead, tbody, tfoot, tr, td, th, caption, p, span, section, font, center, small, strong, b, i, em, li, h1, h2, h3, h4, blockquote { background: transparent !important; background-color: transparent !important; color: ${token("--text-primary")} !important; opacity: 1 !important; } ` +
             `a, a span { color: ${token("--accent")} !important; }`
           : "";
         style.textContent =
