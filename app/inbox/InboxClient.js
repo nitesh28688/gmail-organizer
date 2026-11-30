@@ -91,6 +91,11 @@ const MESSAGE_FRAME_MIN_HEIGHT = 120;
 
 function HtmlMessage({ html, messageId, readable = true }) {
   const frameRef = useRef(null);
+  // Inline cid: images cannot resolve inside srcDoc and produce console errors.
+  const safeHtml = String(html || "").replace(
+    /(src|href|url\()\s*=\s*["']?cid:[^"'\s)]+/gi,
+    (_match, prefix) => `${prefix}="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`,
+  );
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -155,7 +160,7 @@ function HtmlMessage({ html, messageId, readable = true }) {
       frame.removeEventListener("load", onLoad);
       observer?.disconnect();
     };
-  }, [html, readable]);
+  }, [safeHtml, readable]);
 
   return (
     <iframe
@@ -163,7 +168,7 @@ function HtmlMessage({ html, messageId, readable = true }) {
       title={`Message ${messageId || "body"}`}
       sandbox="allow-same-origin"
       referrerPolicy="no-referrer"
-      srcDoc={`<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; padding: 16px 20px; margin: 0; word-wrap: break-word; } a { text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${html}</body></html>`}
+      srcDoc={`<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; padding: 16px 20px; margin: 0; word-wrap: break-word; } a { text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${safeHtml}</body></html>`}
       style={{ width: "100%", height: `${MESSAGE_FRAME_MIN_HEIGHT}px`, minHeight: `${MESSAGE_FRAME_MIN_HEIGHT}px`, border: "none", background: "transparent", display: "block" }}
     />
   );
