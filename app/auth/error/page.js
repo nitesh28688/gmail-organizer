@@ -104,7 +104,7 @@ function ErrorContent() {
           fontSize: '1.05rem',
           borderRadius: 'var(--radius-xl)',
           background: 'var(--text-primary)',
-          color: 'var(--bg)',
+          color: 'var(--on-accent)',
           fontWeight: '600',
           border: '1px solid var(--glass-border)',
           display: 'flex',
@@ -123,7 +123,7 @@ function ErrorContent() {
           onMouseOut={(e) => {
             e.currentTarget.style.transform = 'translateY(0)';
             e.currentTarget.style.background = 'var(--text-primary)';
-            e.currentTarget.style.color = 'var(--bg)';
+            e.currentTarget.style.color = 'var(--on-accent)';
           }}
         >
           ← Return to Login

@@ -39,14 +39,20 @@ export async function GET(request) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
 
-    // One-time import from Gmail send-as while the API still exists. Once the
-    // table has rows, it is the source of truth and no Gmail call is needed.
+    // One-time import from Gmail send-as while the API still exists. The
+    // scope flag only controls what NEW sign-ins request — it must not stop
+    // importing aliases for accounts that already granted the scope.
+    let importError = null;
     const existing = await prisma.alias.count({ where: { userId: session.user.id, accountId } });
-    if (existing === 0 && process.env.GMAIL_SENDAS_SCOPES !== "false") {
+    if (existing === 0) {
       try {
         await syncSendAsAliases(session.user.id, accountId);
       } catch (error) {
-        console.error("Alias seed failed:", error?.message || "unknown error");
+        const message = String(error?.message || "unknown error");
+        importError = /insufficient_scope|403|quota/i.test(message)
+          ? "Needs reconnection with alias scope"
+          : "Gmail alias import failed";
+        console.error("Alias seed failed:", message);
       }
     }
 
@@ -54,7 +60,7 @@ export async function GET(request) {
       where: { userId: session.user.id, accountId, active: true },
       orderBy: { createdAt: "asc" },
     });
-    return NextResponse.json({ aliases: aliases.map(publicAlias) });
+    return NextResponse.json({ aliases: aliases.map(publicAlias), importError });
   } catch (error) {
     console.error("Get Aliases Error:", error?.message || "unknown error");
     return NextResponse.json({ error: "Failed to load aliases" }, { status: 500 });

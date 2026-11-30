@@ -56,6 +56,22 @@ export const authOptions = {
     signIn: '/',
     error: '/auth/error',
   },
+  events: {
+    // Persist the Google identity at sign-in so /api/gmail/accounts never has
+    // to spend Gmail API quota on getProfile just to show an account name.
+    async signIn({ account, profile }) {
+      if (account?.provider === "google" && profile?.email) {
+        try {
+          await prisma.account.updateMany({
+            where: { provider: "google", providerAccountId: account.providerAccountId },
+            data: { gmailAddress: String(profile.email).toLowerCase() },
+          });
+        } catch (error) {
+          console.error("Failed to cache Gmail address:", error?.message || "unknown error");
+        }
+      }
+    },
+  },
   callbacks: {
     async signIn({ user }) {
       const email = user?.email?.toLowerCase();

@@ -13,6 +13,7 @@ export default function SidebarClient({ userEmail }) {
   const activeAccountId = searchParams.get("account") || "";
 
   const [accounts, setAccounts] = useState([]);
+  const [sessionEmail, setSessionEmail] = useState("");
   const [spaces, setSpaces] = useState([]);
   const [contacts, setContacts] = useState([]);
 
@@ -48,6 +49,7 @@ export default function SidebarClient({ userEmail }) {
     const fetchAccounts = async () => {
       const res = await fetch("/api/gmail/accounts");
       const data = await res.json();
+      setSessionEmail(data.sessionEmail || "");
       if (data.accounts && data.accounts.length > 0) {
         setAccounts(data.accounts);
         if (!activeAccountId) {
@@ -273,9 +275,15 @@ export default function SidebarClient({ userEmail }) {
               onMouseOver={(e) => { e.target.style.borderColor = 'var(--accent)'; e.target.style.background = 'var(--surface-hover)' }}
               onMouseOut={(e) => { e.target.style.borderColor = 'var(--glass-border)'; e.target.style.background = 'var(--glass-bg)' }}
             >
-              {accounts.map(acc => (
-                <option key={acc.id} value={acc.id} style={{ background: 'var(--bg-color)', color: 'var(--text-primary)' }}>{acc.email}</option>
-              ))}
+              {accounts.map(acc => {
+                const isSession = sessionEmail && acc.email.toLowerCase() === sessionEmail.toLowerCase();
+                const label = acc.email === "Unknown Account"
+                  ? "Address unavailable — reconnect account"
+                  : `${acc.email}${isSession ? " (signed in)" : " (linked mailbox)"}`;
+                return (
+                  <option key={acc.id} value={acc.id} style={{ background: 'var(--bg-color)', color: 'var(--text-primary)' }}>{label}</option>
+                );
+              })}
               <option value="unified" style={{ background: 'var(--bg-color)', color: 'var(--text-primary)' }}>All Accounts (Unified)</option>
             </select>
             <div style={{ position: 'absolute', right: '24px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', opacity: 0.7 }}>
@@ -302,7 +310,12 @@ export default function SidebarClient({ userEmail }) {
       
       <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
         <button
-          onClick={() => signIn("google")}
+          onClick={() => {
+            const ok = window.confirm(
+              "Adding a Google account links it to this Linear Mail profile, so all linked mailboxes appear together. It does not sign you into a different profile. Continue?"
+            );
+            if (ok) signIn("google");
+          }}
           style={{
             display: 'flex',
             alignItems: 'center',

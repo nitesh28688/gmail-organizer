@@ -52,6 +52,7 @@ export default function ComposeModal({
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduleTime, setScheduleTime] = useState("");
   const [aliases, setAliases] = useState([]);
+  const [aliasError, setAliasError] = useState("");
   const [expanded, setExpanded] = useState(true);
 
   const toDropdownRef = useRef(null);
@@ -115,7 +116,7 @@ export default function ComposeModal({
     if (!initialAccountId) return;
     fetch(`/api/gmail/alias?accountId=${initialAccountId}`)
       .then(r => r.json())
-      .then(d => { if (d.aliases) setAliases(d.aliases); })
+      .then(d => { if (d.aliases) setAliases(d.aliases); setAliasError(d.importError || ""); })
       .catch(console.error);
   }, [initialAccountId]);
 
@@ -237,6 +238,11 @@ export default function ComposeModal({
             ))}
           </select>
         </div>
+        {aliasError && aliases.length === 0 && (
+          <div style={{ padding: '6px 16px', fontSize: '0.78rem', color: 'var(--warning)' }} role="status">
+            {aliasError} — add the address in Settings → From identities &amp; SMTP.
+          </div>
+        )}
 
         {/* To / CC / BCC */}
         {[

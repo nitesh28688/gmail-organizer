@@ -9,7 +9,7 @@ export async function GET(request) {
 
   try {
     const accounts = await getConnectedAccounts(session.user.id);
-    return NextResponse.json({ accounts }, {
+    return NextResponse.json({ accounts, sessionEmail: session.user.email || null }, {
       headers: { "Cache-Control": "no-store, no-cache, must-revalidate" }
     });
   } catch (error) {

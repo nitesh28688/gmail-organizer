@@ -84,7 +84,7 @@ export default function InboxPage() {
   useEffect(() => { composeOpenRef.current = composeOpen; }, [composeOpen]);
   useEffect(() => { activeEmailRef.current = activeEmail; }, [activeEmail]);
 
-  // Ping for new emails every 5s via Pub/Sub webhook state
+  // Ping for new emails via Pub/Sub webhook state (20s to conserve Gmail quota)
   useEffect(() => {
     const pingId = setInterval(async () => {
       // Use refs to avoid stale closures — this interval is created once
@@ -105,7 +105,7 @@ export default function InboxPage() {
       } catch (e) {
         // Ignore network errors quietly
       }
-    }, 5000);
+    }, 20000);
     return () => clearInterval(pingId);
   }, []);
 

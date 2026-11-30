@@ -80,11 +80,11 @@ export default function LoginPortal() {
             padding: '8px 20px', borderRadius: 'var(--radius-lg)',
             background: 'var(--text-primary)',
             border: '1px solid var(--glass-border)',
-            color: 'var(--bg)', fontWeight: 600, fontSize: '0.9rem',
+            color: 'var(--on-accent)', fontWeight: 600, fontSize: '0.9rem',
             cursor: 'pointer', transition: `all var(--motion-base) var(--ease-standard)`
           }}
           onMouseOver={e => { if (!loading) { e.currentTarget.style.background = 'var(--accent)'; e.currentTarget.style.color = 'var(--on-accent)'; } }}
-          onMouseOut={e => { e.currentTarget.style.background = 'var(--text-primary)'; e.currentTarget.style.color = 'var(--bg)'; }}
+          onMouseOut={e => { e.currentTarget.style.background = 'var(--text-primary)'; e.currentTarget.style.color = 'var(--on-accent)'; }}
         >
           {loading ? 'Signing in…' : 'Sign in'}
         </button>
@@ -136,7 +136,7 @@ export default function LoginPortal() {
             display: 'inline-flex', alignItems: 'center', gap: '12px',
             padding: '16px 36px', borderRadius: 'var(--radius-xl)',
             background: 'var(--text-primary)',
-            color: 'var(--bg)', fontWeight: 700, fontSize: '1.05rem',
+            color: 'var(--on-accent)', fontWeight: 700, fontSize: '1.05rem',
             border: 'none', cursor: loading ? 'default' : 'pointer',
             transition: `all var(--motion-base) var(--ease-standard)`,
             boxShadow: 'var(--shadow-md)',

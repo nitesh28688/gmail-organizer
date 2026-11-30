@@ -176,6 +176,20 @@ export default function SettingsButtons() {
   const [aliasType, setAliasType] = useState("GMAIL_HOSTED");
   const [aliasCredentialId, setAliasCredentialId] = useState("");
   const [credentials, setCredentials] = useState([]);
+  const [aliases, setAliases] = useState([]);
+  const [aliasError, setAliasError] = useState("");
+
+  const loadAliases = async (accountId) => {
+    if (!accountId) return;
+    try {
+      const res = await fetch(`/api/gmail/alias?accountId=${accountId}`);
+      const data = await res.json();
+      setAliases(data.aliases || []);
+      setAliasError(data.importError || "");
+    } catch {
+      setAliasError("Could not load aliases");
+    }
+  };
 
   useEffect(() => {
     fetch("/api/gmail/accounts").then(r => r.json()).then(d => {
@@ -188,6 +202,20 @@ export default function SettingsButtons() {
       setAliasCredentialId(current => current || d.credentials?.[0]?.id || "");
     }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!aliasAccountId) return;
+    let live = true;
+    fetch(`/api/gmail/alias?accountId=${aliasAccountId}`)
+      .then(r => r.json())
+      .then(d => {
+        if (!live) return;
+        setAliases(d.aliases || []);
+        setAliasError(d.importError || "");
+      })
+      .catch(() => { if (live) setAliasError("Could not load aliases"); });
+    return () => { live = false; };
+  }, [aliasAccountId]);
 
   async function fetchRules() {
     setLoadingRules(true);
@@ -381,6 +409,7 @@ export default function SettingsButtons() {
       if (!res.ok) throw new Error(data.error || "Failed");
       setAliasStatus("Saved — select it from the composer's From list ✅");
       setAliasName(""); setAliasEmail("");
+      loadAliases(aliasAccountId);
       setTimeout(() => setAliasStatus("Add Alias"), 5000);
     } catch (e) {
       setAliasStatus(`Error: ${e.message}`);
@@ -659,6 +688,24 @@ export default function SettingsButtons() {
             {aliasStatus}
           </button>
         </form>
+        {aliasError && (
+          <p role="status" style={{ marginTop: '16px', color: 'var(--warning)', fontSize: '0.9rem' }}>
+            {aliasError}. Reconnect the account with alias access, or add the address manually above.
+          </p>
+        )}
+        {aliases.length > 0 && (
+          <div style={{ marginTop: '20px' }}>
+            <h4 style={{ fontSize: '0.9rem', marginBottom: '8px', color: 'var(--text-secondary)' }}>Current From identities</h4>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {aliases.map(a => (
+                <li key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', border: '1px solid var(--glass-border)', borderRadius: '8px', fontSize: '0.9rem' }}>
+                  <span>{a.displayName ? `${a.displayName} — ` : ''}{a.email}</span>
+                  <span style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{a.type === 'SMTP' ? 'SMTP' : 'Google'}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
     </div>
