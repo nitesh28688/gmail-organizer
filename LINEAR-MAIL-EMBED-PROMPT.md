@@ -32,7 +32,7 @@ Copy this whole file as the first message of the new Linear Mail session. It is 
 - `Alias` is the source of truth. `type` is `GMAIL_HOSTED` or `SMTP`; `SmtpCredential` stores `secretCiphertext` encrypted AES-256-GCM via `lib/smtp-crypto.js` with a base64 32-byte `SMTP_CREDENTIAL_KEY`.
 - `lib/gmail.js:660 resolveIdentity()` resolves From **server-side** from `(userId, accountId, aliasId, active)` — no caller-supplied From. `type === "SMTP"` routes to `sendViaSmtp()` (nodemailer, bounded timeouts, BCC-self for a real Sent copy, `SentMessage` row). Everything else uses Gmail API `users.messages.send`.
 - `app/api/gmail/send/route.js` rejects any payload containing `from`, rate-limits 20/min, appends a tracking pixel.
-- `app/api/settings/smtp/route.js` manages credentials (GET/POST/DELETE, owner-checked); secrets are never returned (`publicCredential()`).
+- SMTP credentials are managed at `app/api/settings/smtp/route.js` (GET/POST/DELETE, owner-checked); secrets are never returned (`publicCredential()`).
 - `app/api/gmail/alias/route.js` carries `aliasId`, imports Gmail send-as aliases once, and supports `type: "SMTP"` + `smtpCredentialId`.
 - Local `SMTP Sent` space reads `GET /api/sent`; Console's own back-in-stock mail is a **different path** (`linear-console/src/lib/mailer.ts`) and does not appear there — that is by design.
 - DB-backed rate limiting (`lib/rateLimit.js`, `RateLimitCounter`), guarded AI prompts (`app/api/ai/_shared.js`), virtualized list and ⌘K palette are already shipped.
@@ -68,11 +68,11 @@ Copy this whole file as the first message of the new Linear Mail session. It is 
 - **Run deploys as `ubuntu`, never root** — a root-owned deploy lock once killed push deploys silently.
 
 ### Box paths (Ashburn)
-- **Linear Mail planned:** checkout `/home/ubuntu/linear-mail`; env `/home/ubuntu/linear-mail/.env` (mode 600); compose `/home/ubuntu/linear-mail/docker-compose.yml`; service + container both `linear-mail`.
+- **Linear Mail planned:** checkout `/home/ubuntu/linear-mail`; env `/home/ubuntu/linear-mail/.env` (mode 600); compose `/home/ubuntu/linear-mail/docker-compose.yml`; compose service + container both `linear-mail`.
 - **Caddy:** `/home/ubuntu/caddy/Caddyfile` — back up first, `caddy validate`, `caddy reload`, then probe HTTPS 200 from an external host.
 - **Console checkout (reference only):** `/home/ubuntu/linear-console`. Its `.env` holds Console/operator secrets — do not reuse it for Linear Mail.
 - **Cloud deployer:** `/home/ubuntu/linear-cloud/deployer/service-deploy.sh` (executor), `.../deployer/box-scripts/run-agent.sh` (agent), deploy log `/tmp/agent-deploy-linear-mail.log`.
-- **Postgres:** `pg-mirror` container, `127.0.0.1:15432` on the box; the Mail container reaches it over the Docker network (`pg-mirror:5432`, self-signed cert — `sslmode=no-verify`, the Console pattern). From the dev PC use an SSH tunnel: `ssh -L 15432:127.0.0.1:15432 ...`. Console's DB is `neondb`; create a **separate** database for `linear-mail`.
+- **Postgres:** `pg-mirror` container, `127.0.0.1:15432` on the box; the Mail container reaches it over the Docker network (`pg-mirror:5432`, self-signed cert — `sslmode=no-verify`, the Console pattern). From the dev PC use an SSH tunnel: `ssh -L 15432:127.0.0.1:15432 ...`. Console's DB is `neondb`; create a **separate** database/user for `linear-mail`.
 
 ### Secrets (location and key names only — never values)
 - SSH key: `C:\Users\mulch\Downloads\Projects\VaultWarden\ssh-key-2026-06-14.key` (the only valid location; the old `Projects\_Secrets\` path is dead).
@@ -107,39 +107,13 @@ Copy this whole file as the first message of the new Linear Mail session. It is 
 ## 4. Work stream B — self-host on Ashburn
 
 1. **Build**: Next standalone `Dockerfile` + `docker-compose.yml` on Ashburn, following the Console repo's pattern. Change the build script: `prisma db push` is a data-loss risk on a live DB — use committed Prisma **migrations** instead (`prisma migrate deploy`). The build must not mutate production data.
-2. **Database — independent, out of Vercel Postgres (Neon)**: Linear Mail currently runs on Vercel Postgres (Neon, serverless). It must get its own database on the box's `pg-mirror` (Postgres 16) — it must **not** share Console's `neondb`, and it must not stay on Vercel after cutover.
-   - Create a dedicated database + role, e.g. `linear_mail` / `linear_mail_app`, in `pg-mirror`. Create the role and DB as the `postgres` superuser via `docker exec pg-mirror psql -U postgres`. Run schema creation **as the app role** (or GRANT ALL) so the app role owns its tables — the Console lesson (migration `0073`) is that migration-created tables land `postgres`-owned and the app role then needs explicit grants; doing it as the app role avoids that.
-   - **Schema first, data second.** There is **no `prisma/migrations` directory** in this repo today — `npm run build` runs `prisma db push`. On an empty new DB, one-time `npx prisma db push` is safe (nothing to lose) and creates the schema. After that, **remove `db push` from the build script** and baseline an initial migration (`prisma migrate dev --name init` against the new DB, commit `prisma/migrations/`) so future deploys use `prisma migrate deploy` like Console. Do not run `db push` against a DB that already holds data.
-   - **Data migration mechanics (Postgres → Postgres, both sides are Postgres):**
-     1. From the dev PC, dump the Vercel DB using the **direct/unpooled** URL (`POSTGRES_URL` — `directUrl` in the schema; the pooled `DATABASE_URL` can break `pg_dump`). Use `pg_dump --no-owner --no-acl --format=custom -f linear-mail.dump "$POSTGRES_URL"`.
-     2. Do not migrate `prisma/dev.db` — that is the untracked SQLite file from local dev, not production data.
-     3. Open an SSH tunnel to the box: `ssh -i "C:\Users\mulch\Downloads\Projects\VaultWarden\ssh-key-2026-06-14.key" -L 15432:127.0.0.1:15432 ubuntu@129.80.106.58`.
-     4. Restore with `pg_restore --no-owner --no-acl -h 127.0.0.1 -p 15432 -d linear_mail linear-mail.dump`. (`pg_restore` re-creates FKs; verify no errors in its output.)
-     5. Take a final Vercel snapshot before cutover and keep the Vercel DB read-only for a rollback window — do not delete it immediately.
-   - **Verify after restore (measured, not assumed):** per-table row counts compared between Vercel and box (a small census script, Console's `assertPopulationComplete` pattern); FK integrity; and that `SmtpCredential.secretCiphertext` still decrypts with the **same** `SMTP_CREDENTIAL_KEY` on the box — decrypt one row server-side and confirm it is a valid app-password shape, **without printing it**. If the key differs, every stored credential is dead and must be re-entered by the owner.
-   - **SMTP Sent carries over:** the `SentMessage` rows (and `EmailTracking`, `ScheduledTask`) are part of the dump, so the SMTP Sent space and scheduled sends survive the move. New sends write locally.
-   - After cutover, point `DATABASE_URL`/`POSTGRES_URL` in `/home/ubuntu/linear-mail/.env` at the box DB. The app must never fall back to Vercel Postgres.
+2. **Database**: create a dedicated database + user in `pg-mirror` on the box (loopback `127.0.0.1:15432`; the container reaches it over the Docker network). Migrate the existing Vercel Postgres data: `User`, `Account`, `Session`, `Label`, `Filter`, `Alias`, `SmtpCredential`, `EmailTracking`, `AuditRule`, `SentMessage`, `RateLimitCounter`, `ScheduledTask`. `smtpCredential.secretCiphertext` is encrypted with `SMTP_CREDENTIAL_KEY` — migrate the ciphertext unchanged and use the **same key** on the box or the credentials become undecryptable. Verify by decrypting one row server-side without printing it.
 3. **Env**: put every required value into `/home/ubuntu/linear-mail/.env` (mode 600). Key names from §1A; values come from the owner's existing secret store / Vercel env, transferred via stdin or secure copy — never printed. **The container reads `env_file` at create time**, so recreate it after setting env vars.
 4. **Caddy**: add a `mail.linearventures.in` vhost to `/home/ubuntu/caddy/Caddyfile` on Ashburn with automatic TLS. **Backup-first**: copy the Caddyfile, `caddy validate`, `caddy reload`, then probe HTTPS 200 from an **external** host. (A stale/truncated Caddyfile once took every vhost down — no exceptions.)
-5. **DNS**: present the owner with the exact A record change (Vercel → Ashburn). Do not execute it yourself. **The hostname does not change**, so Google's OAuth `redirect_uri` (`https://mail.linearventures.in/api/auth/callback/google`) needs no change — verify against Google Console rather than assuming.
-6. **Cron**: replace `vercel.json` cron with a box-level systemd timer or cron-job.org entry hitting `GET /api/cron` with the `Authorization: Bearer $CRON_SECRET` header. Recommend one and state the trade-off (a box-local timer dies with the box; Console deliberately uses an external scheduler).
+5. **DNS**: present the owner with the exact A record change (Vercel → Ashburn IP). Do not execute it yourself. **The hostname does not change**, so Google's OAuth `redirect_uri` (`https://mail.linearventures.in/api/auth/callback/google`) needs no change — verify against Google Console rather than assuming.
+6. **Cron**: replace `vercel.json` cron with a box-level systemd timer or cron-job.org entry hitting `GET /api/cron` with the `Authorization: Bearer $CRON_SECRET` header. Recommend one and state the trade-off (a box-local timer dies with the box; Console deliberately uses an external scheduler). Keep the route's fail-closed auth and atomic claim.
 7. **Pub/Sub**: decide how `POST /api/gmail/push` stays reachable after Vercel is removed. Options: point the topic's push subscription at the new public box URL, or replace push polling with the existing `getNewMessages` history path (already added to `/api/gmail/ping`). Verify the webhook secret check still holds. New-mail detection must not silently stop.
 8. **Verification before cutover**: standalone sign-in, inbox, alias list (8 identities), SMTP send to owner-controlled address with `From:` header check, `SMTP Sent` row, cron auth 401 without secret, `/api/health` 200.
-
-### 4C. Backups — tiny, and mostly redundant with Gmail (keep it simple)
-
-**The Linear Mail DB is small and needs almost nothing.** Two facts make this easy:
-- **No attachments are stored anywhere.** `SentMessage.body` is plain text; attachments are sent in the MIME at send time and never persisted. The whole DB is metadata + the bodies of SMTP-sent mail.
-- **Gmail already keeps the sent copy.** Gmail-hosted identities have a real Sent folder; SMTP identities get BCC'd to the sending identity (`sendViaSmtp` BCCs `identity.address`) plus a local `SentMessage` row. So even a total loss of this DB loses, at worst, the local Sent index and scheduled-task state — the mail itself survives in Gmail's mailbox.
-
-Therefore do **not** build a Console-grade backup for this. Keep it to the cheapest thing that works:
-1. **One line in the existing Console backup script.** Extend `/home/ubuntu/pg/console_backup.sh` with an extra `pg_dump` of the `linear_mail` DB into the same `backups/` directory (e.g. `linear-mail-<timestamp>.dump`), so `offsite_copy.sh` mirrors it to Mumbai automatically and R2 gets it under `lv-db-backups/LinearMail/`. No new script, no new cron, no new Telegram plumbing — it rides the existing 15-min cadence and existing alerts.
-2. **No media backup.** There is no R2 media namespace for Linear Mail (no product images, no uploads beyond Gmail attachments that Gmail stores). Nothing else to back up.
-3. **Skip the restore drill and dead-man probes** unless the owner explicitly wants them — the data is small, recoverable from Gmail, and the Console drill already covers the box's Postgres health. If the owner wants parity, add it; it's a one-target addition.
-4. **Mumbai receives the dump only.** Mumbai does not run the app (the app runs on Ashburn, 11 Gi / 6.5 Gi free); its ~357 Mi free RAM is irrelevant, and the dump is small, so disk is not a concern. Just confirm the first sync lands.
-5. Owner action: confirm the 15-min cadence is acceptable (recommended — cost is negligible and it reuses existing infra) or ask for daily. Do not change the existing Console/BOS backup scripts' behaviour; only add the new DB to them.
-
-This is still a work-stream item, but a one-line one — an unbacked DB is still an outage, just a small one.
 
 ### 4B. Linear Cloud owns the deploy — not Vercel, not the Console adapter
 
@@ -162,7 +136,7 @@ Gotchas that are already documented and must be respected:
 - A change to `service-deploy.sh` takes effect **one deploy late** — bash holds the inode it opened when the script self-updates. Verify the new step's marker in `/tmp/agent-deploy-linear-mail.log`; a green receipt alone does not prove the new code ran.
 - A failed post-build deploy is rolled back to the previous verified image and reported as `rolled_back` only after that image is confirmed running.
 
-Verify the deploy path end-to-end: push a harmless commit → confirm the `auto:deploy` row appears in Cloud → agent claims it → running container image ID matches the image just built → receipt `running`. No secrets in logs or chat.
+Verify the deploy path end-to-end: push a harmless commit → confirm the `auto:deploy` row appears in Cloud → agent claims it → running container image ID equals the image just built → receipt `running`. No secrets in logs or chat.
 
 ---
 
@@ -203,7 +177,6 @@ The Console is a **separate repo**: `C:\Users\mulch\Downloads\Projects\linear-co
 - [ ] New-mail detection still fires through the chosen Pub/Sub path.
 - [ ] Push deploy works through Linear Cloud's **service path**: `auto:deploy` recorded, agent claim accepted, running image ID matches the built image, receipt `running`; rollback path proven on a deliberately failing build.
 - [ ] Vercel no longer deploys `gmail-organizer`; deployment protection is gone.
-- [ ] Backup verified: a `linear-mail-*.dump` exists in `backups/` on Ashburn, is mirrored to Mumbai `/home/ubuntu/backups/console-db/` (or the chosen path), and is present in R2 `lv-db-backups/LinearMail/`; a test restore into a throwaway DB succeeds and row counts match.
 - [ ] Verified in the owner's real Edge profile **from inside Console**, not just curl. Zero console errors.
 - [ ] Docs updated in the same session: this repo's `REVIEW.md` / `README.md` / `DESIGN.md` as affected, the migration plan if decisions change, and `linear-console/AGENTS.md` + `APP_STRUCTURE.md` for the embed row.
 - [ ] No secret values appeared in any response, log, commit message, or file.
@@ -213,16 +186,15 @@ The Console is a **separate repo**: `C:\Users\mulch\Downloads\Projects\linear-co
 ## 8. Owner actions and decisions — present, do not pre-empt
 
 1. DNS A-record repoint for `mail.linearventures.in` (Vercel → Ashburn).
-2. GitHub App must include `nitesh28688/gmail-organizer` in its installation so push events reach Linear Cloud; Vercel's Git integration for that project must be disconnected/paused.
+2. GitHub App must include `nitesh28688/gmail-organizer` in its installation so push webhooks reach Linear Cloud; Vercel's Git integration for that project must be disconnected/paused.
 3. Caddy vhost addition (backup-first) and DB creation in `pg-mirror`.
-4. Transfer of env values from Vercel to the box `.env`, and ownership/rotation of `SMTP_CREDENTIAL_KEY` and the new embed-signing secret.
-5. Cron choice: systemd timer vs cron-job.org.
-6. Pub/Sub wiring choice after Vercel removal.
-7. Tenant isolation model and which tenant pilots the embed.
-8. Impersonation policy in embedded mail (read-only vs blocked).
-9. Where the mail panel lives inside Console.
-10. Git-history rewrite for the old `prisma/dev.db` token data (separate destructive approval).
-11. Backup policy for the new `linear_mail` DB: confirm the one-line extension of the existing Console backup script (15-min cadence recommended) is acceptable. No restore drill or dead-man probe needed unless the owner wants parity — the data is small and recoverable from Gmail. Do not change the existing Console/BOS backup scripts' behaviour; only add the new DB to them.
+3. Transfer of env values from Vercel to the box `.env`, and ownership/rotation of `SMTP_CREDENTIAL_KEY` and the new embed-signing secret.
+4. Cron choice: systemd timer vs cron-job.org.
+5. Pub/Sub wiring choice after Vercel removal.
+6. Tenant isolation model and which tenant pilots the embed.
+7. Impersonation policy in embedded mail (read-only vs blocked).
+8. Where the mail panel lives inside Console.
+9. Git-history rewrite for the old `prisma/dev.db` token data (separate destructive approval).
 
 Do not buy anything, change MX, email a customer, or rewrite history without a fresh explicit "yes".
 
