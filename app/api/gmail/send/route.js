@@ -3,12 +3,17 @@ import { randomUUID } from "node:crypto";
 import { authOptions } from "../../auth/[...nextauth]/route";
 import { sendEmail } from "../../../../lib/gmail";
 import { prisma } from "../../../../lib/prisma";
+import { checkRateLimit } from "../../../../lib/rateLimit";
 import { NextResponse } from "next/server";
 
 export async function POST(req) {
   const session = await getServerSession(authOptions);
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (!(await checkRateLimit(`send:${session.user.id}`, 20, 60_000))) {
+    return NextResponse.json({ error: "Too many sends. Try again shortly." }, { status: 429 });
   }
 
   try {

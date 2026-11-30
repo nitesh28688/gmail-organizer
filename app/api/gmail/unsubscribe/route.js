@@ -4,6 +4,7 @@ import { authOptions } from "../../auth/[...nextauth]/route";
 import { isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { sendEmail } from "../../../../lib/gmail";
+import { checkRateLimit } from "../../../../lib/rateLimit";
 
 function isPrivateIp(address) {
   if (address.includes(":")) {
@@ -39,6 +40,10 @@ async function safeHttpsUrl(raw) {
 export async function POST(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  if (!(await checkRateLimit(`unsubscribe:${session.user.id}`, 10, 60_000))) {
+    return NextResponse.json({ error: "Too many requests. Please wait a moment." }, { status: 429 });
+  }
 
   try {
     const { url, accountId } = await request.json();

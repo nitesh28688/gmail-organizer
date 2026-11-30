@@ -9,6 +9,11 @@ import OnboardingModal from "./OnboardingModal";
 
 const emailCache = new Map();
 
+// Fixed row height makes real windowing of the list safe. Rows are rendered
+// with this exact height; OVERSCAN hides scroll/measurement jitter.
+const ROW_HEIGHT = 92;
+const OVERSCAN = 6;
+
 export default function InboxPage() {
   const searchParams = useSearchParams();
   const space = searchParams.get("space") || "Inbox";
@@ -32,6 +37,7 @@ export default function InboxPage() {
   const [creatingLabel, setCreatingLabel] = useState(false);
   const [apiContacts, setApiContacts] = useState([]);
   const [accounts, setAccounts] = useState([]);
+  const accountsRef = useRef([]);
   
   // Compose State
   const [composeOpen, setComposeOpen] = useState(false);
@@ -67,6 +73,49 @@ export default function InboxPage() {
   const focusedIndexRef = useRef(-1);
   useEffect(() => { focusedIndexRef.current = focusedIndex; }, [focusedIndex]);
 
+  // Virtual list: the list pane is the scroll container. We track its viewport
+  // so only the rows near it (plus overscan) are mounted at any time.
+  const [listViewport, setListViewport] = useState({ scrollTop: 0, height: 600 });
+  const listScrollRef = useRef(null);
+  const listWindowRef = useRef(null);
+  const handleListScroll = (e) => {
+    const el = e.currentTarget;
+    setListViewport({ scrollTop: el.scrollTop, height: el.clientHeight || 600 });
+  };
+  useEffect(() => {
+    const el = listScrollRef.current;
+    if (!el) return undefined;
+    const measure = () => setListViewport(prev => ({ ...prev, height: el.clientHeight || 600 }));
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep a keyboard-focused row visible even though most rows are not mounted.
+  useEffect(() => {
+    if (focusedIndex < 0 || focusedIndex >= emails.length) return;
+    const scroller = listScrollRef.current;
+    const windowEl = listWindowRef.current;
+    if (!scroller || !windowEl) return;
+    const listTop = windowEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const rowTop = listTop + focusedIndex * ROW_HEIGHT;
+    const viewTop = scroller.scrollTop;
+    const viewBottom = viewTop + scroller.clientHeight;
+    if (rowTop < viewTop) scroller.scrollTop = Math.max(0, rowTop - 8);
+    else if (rowTop + ROW_HEIGHT > viewBottom) scroller.scrollTop = rowTop + ROW_HEIGHT - scroller.clientHeight + 8;
+  }, [focusedIndex, emails.length]);
+
+  // Clamp the keyboard cursor when the list shrinks (archive, trash, new query).
+  useEffect(() => {
+    if (focusedIndexRef.current >= emails.length) {
+      const next = Math.max(-1, emails.length - 1);
+      focusedIndexRef.current = next;
+      setFocusedIndex(next);
+    }
+  }, [emails.length]);
+
   // Toast State
   const [toast, setToast] = useState(null);
 
@@ -84,6 +133,7 @@ export default function InboxPage() {
   // Keep refs in sync with state
   useEffect(() => { composeOpenRef.current = composeOpen; }, [composeOpen]);
   useEffect(() => { activeEmailRef.current = activeEmail; }, [activeEmail]);
+  useEffect(() => { accountsRef.current = accounts; }, [accounts]);
 
   // Ping for new emails via Pub/Sub webhook state (20s to conserve Gmail quota)
   useEffect(() => {
@@ -243,8 +293,27 @@ export default function InboxPage() {
   };
 
   const handleEmailClick = async (email) => {
-    setActiveEmail({ ...email, isLoading: true, threadMessages: [] });
     setThreadSearch("");
+    // Locally stored SMTP sends are not Gmail threads; render the stored body
+    // directly instead of asking the Gmail thread endpoint for a synthetic id.
+    if (email.isLocalSent) {
+      setFocusedIndex(emails.findIndex(e => e.id === email.id));
+      setActiveEmail({
+        ...email,
+        isLoading: false,
+        threadMessages: [{
+          id: email.id,
+          from: email.from,
+          to: email.to,
+          subject: email.subject,
+          text: email.snippet || "",
+          date: email.date,
+          accountId: email.accountId,
+        }],
+      });
+      return;
+    }
+    setActiveEmail({ ...email, isLoading: true, threadMessages: [] });
     try {
       const res = await fetch(`/api/gmail/thread?threadId=${email.threadId}&accountId=${email.accountId}`);
       const data = await res.json();
@@ -329,6 +398,7 @@ export default function InboxPage() {
     // Don't disrupt UI state while composing or during undo-send countdown
     if (composeOpenRef.current || pendingSendRef.current) return;
 
+    const isSmtpSent = space === "SMTP Sent";
     const isBasicQuery = !searchQuery && !filterTo && !filterFrom && !filterSubject && !filterAttachment && !filterUnread;
     const cacheKey = `${space}_${activeAccountId}`;
     if (isBasicQuery && emailCache.has(cacheKey)) {
@@ -342,16 +412,42 @@ export default function InboxPage() {
     setNextPageToken(null);
     setShowSubscriptions(false);
     setSubscriptions(null);
+    setFocusedIndex(-1);
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+    setListViewport(prev => ({ ...prev, scrollTop: 0 }));
     try {
-      const finalQuery = buildQuery();
-      const res = await fetch(`/api/gmail/messages?q=${encodeURIComponent(finalQuery)}&accountId=${activeAccountId}`);
+      let url;
+      if (isSmtpSent) {
+        // SMTP Sent is local-only: a single account and no Gmail query string.
+        let sentAccountId = activeAccountId;
+        if (!sentAccountId || sentAccountId === "unified") {
+          const known = (accountsRef.current || []).filter(a => a?.id && a.id !== "unified");
+          sentAccountId = known[0]?.id || "";
+          if (!sentAccountId) {
+            const accountsRes = await fetch("/api/gmail/accounts");
+            if (accountsRes.ok) {
+              const accountData = await accountsRes.json();
+              const first = (accountData.accounts || []).find(a => a?.id && a.id !== "unified");
+              if (first) {
+                sentAccountId = first.id;
+                accountsRef.current = accountData.accounts;
+                setAccounts(accountData.accounts);
+              }
+            }
+          }
+        }
+        url = `/api/sent?accountId=${encodeURIComponent(sentAccountId)}`;
+      } else {
+        url = `/api/gmail/messages?q=${encodeURIComponent(buildQuery())}&accountId=${activeAccountId}`;
+      }
+      const res = await fetch(url);
       if (!res.ok) throw new Error(`Inbox request failed (${res.status})`);
       const data = await res.json();
       setLoadError(false);
       let results = data.emails || [];
-      if (searchQuery) results = filterByFuzzySearch(results, searchQuery);
+      if (searchQuery && !isSmtpSent) results = filterByFuzzySearch(results, searchQuery);
       setEmails(results);
-      setNextPageToken(data.nextPageToken || null);
+      setNextPageToken(isSmtpSent ? null : (data.nextPageToken || null));
       if (isBasicQuery) {
         emailCache.set(cacheKey, data.emails || []);
       }
@@ -365,7 +461,7 @@ export default function InboxPage() {
   }
 
   const fetchMore = async () => {
-    if (!nextPageToken || loadingMore) return;
+    if (!nextPageToken || loadingMore || space === "SMTP Sent") return;
     setLoadingMore(true);
     try {
       const finalQuery = buildQuery();
@@ -388,6 +484,10 @@ export default function InboxPage() {
 
   const invalidateCache = () => {
     emailCache.delete(`${space}_${activeAccountId}`);
+    // SMTP Sent rows are local, so a send from any space can change them.
+    for (const key of emailCache.keys()) {
+      if (key.startsWith("SMTP Sent_")) emailCache.delete(key);
+    }
   };
 
   // Re-fetch when space or account changes
@@ -408,6 +508,7 @@ export default function InboxPage() {
 
     fetch("/api/gmail/accounts").then(r => r.json()).then(d => {
       if (d.accounts) {
+        accountsRef.current = d.accounts;
         setAccounts(d.accounts);
         // Set up Gmail push watch for each account
         if (process.env.NEXT_PUBLIC_PUBSUB_ENABLED !== 'false') {
@@ -763,8 +864,18 @@ export default function InboxPage() {
 
   const isSentSpace = space === "Sent";
   const isDraftSpace = space === "Drafts";
+  const isSmtpSentSpace = space === "SMTP Sent";
   const isTrashSpace = space === "Trash";
   const allSelected = emails.length > 0 && selectedEmails.length === emails.length;
+
+  // Windowed list: mount only the visible slice plus overscan. Spacers keep
+  // the scrollbar height identical to a fully rendered list.
+  const startIndex = Math.max(0, Math.floor(listViewport.scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const endIndex = Math.min(
+    emails.length,
+    startIndex + Math.ceil(listViewport.height / ROW_HEIGHT) + OVERSCAN * 2
+  );
+  const visibleEmails = emails.slice(startIndex, endIndex);
 
   // Extract contacts from loaded emails for autocomplete
   const localContacts = Array.from(new Set(emails.map(e => e.from).concat(emails.map(e => e.to)))).filter(Boolean).map(c => {
@@ -776,7 +887,7 @@ export default function InboxPage() {
   return (
     <div style={{ display: 'flex', height: '100%', width: '100%' }}>
       {/* Email List Pane */}
-      <div className={`mobile-list-pane ${activeEmail ? 'mobile-hidden' : ''}`} style={{ 
+      <div className={`mobile-list-pane ${activeEmail ? 'mobile-hidden' : ''}`} ref={listScrollRef} onScroll={handleListScroll} style={{ 
         width: '450px', 
         height: '100%', 
         overflowY: 'auto', 
@@ -1015,26 +1126,32 @@ export default function InboxPage() {
           </div>
         ) : (
           <>
-          {emails.map(email => {
-            const displayParticipant = isSentSpace || isDraftSpace ? `To: ${email.to}` : email.from;
+          <div ref={listWindowRef} className="email-list-window">
+          {startIndex > 0 && <div className="email-list-spacer" style={{ height: startIndex * ROW_HEIGHT }} aria-hidden="true" />}
+          {visibleEmails.map((email, visibleIdx) => {
+            const index = startIndex + visibleIdx;
+            const displayParticipant = isSentSpace || isDraftSpace || isSmtpSentSpace ? `To: ${email.to}` : email.from;
             const isSelected = selectedEmails.includes(email.id);
             const isActive = activeEmail?.id === email.id;
 
-            const isFocused = focusedIndex === emails.indexOf(email);
+            const isFocused = focusedIndex === index;
             return (
               <div
                 key={email.id}
                 className="email-row"
-                onClick={() => { setFocusedIndex(emails.indexOf(email)); handleEmailClick(email); }}
+                onClick={() => { setFocusedIndex(index); handleEmailClick(email); }}
                 style={{
-                  padding: '16px',
+                  height: ROW_HEIGHT,
+                  flexShrink: 0,
+                  padding: '12px 16px',
                   borderBottom: '1px solid var(--glass-border)',
                   cursor: 'pointer',
                   background: isSelected ? 'rgba(99,102,241,0.15)' : (isActive ? 'var(--glass-bg)' : 'transparent'),
                   borderLeft: isFocused && !isActive ? '3px solid var(--accent)' : (isSelected ? '4px solid var(--accent)' : '4px solid transparent'),
                   display: 'flex',
-                  gap: '12px',
+                  gap: '10px',
                   position: 'relative',
+                  overflow: 'hidden',
                 }}
               >
                 <div onClick={(e) => e.stopPropagation()} style={{ paddingTop: '2px' }}>
@@ -1045,8 +1162,8 @@ export default function InboxPage() {
                     style={{ width: '16px', height: '16px', cursor: 'pointer' }}
                   />
                 </div>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px', overflow: 'hidden' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '4px' }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px', overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '2px', lineHeight: 1.4 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, overflow: 'hidden' }}>
                       <button
                         onClick={(e) => {
@@ -1061,11 +1178,11 @@ export default function InboxPage() {
                             body: JSON.stringify({ action, messages: [{ id: email.id, accountId: email.accountId }] })
                           }).catch(() => showToast("Error starring email"));
                         }}
-                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, fontSize: '1.2rem', color: email.isStarred ? '#fbbf24' : 'var(--text-secondary)', opacity: email.isStarred ? 1 : 0.5, flexShrink: 0 }}
+                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, fontSize: '1.2rem', lineHeight: 1, color: email.isStarred ? '#fbbf24' : 'var(--text-secondary)', opacity: email.isStarred ? 1 : 0.5, flexShrink: 0 }}
                       >
                         {email.isStarred ? '★' : '☆'}
                       </button>
-                      <span style={{ fontWeight: isActive ? '700' : (email.isUnread ? '700' : '600'), color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <span style={{ fontSize: '0.9rem', lineHeight: 1.4, fontWeight: isActive ? '700' : (email.isUnread ? '700' : '600'), color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {displayParticipant.split('<')[0].trim() || "(No Recipient)"}
                       </span>
                     </div>
@@ -1089,16 +1206,18 @@ export default function InboxPage() {
                       </span>
                     </div>
                   </div>
-                  <div style={{ fontWeight: email.isUnread && !isSelected ? '600' : '400', color: email.isUnread && !isSelected ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.9rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontWeight: email.isUnread && !isSelected ? '600' : '400', color: email.isUnread && !isSelected ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {email.subject}
                   </div>
-                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.8 }}>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 0.8 }}>
                     {(email.preview || email.snippet || "").replace(/&quot;/g, '"')}
                   </div>
                 </div>
               </div>
             );
           })}
+          {endIndex < emails.length && <div className="email-list-spacer" style={{ height: (emails.length - endIndex) * ROW_HEIGHT }} aria-hidden="true" />}
+          </div>
           {nextPageToken && (
             <div style={{ padding: '16px', display: 'flex', justifyContent: 'center' }}>
               <button
@@ -1423,6 +1542,7 @@ export default function InboxPage() {
       <OnboardingModal />
       <CmdKPalette
         activeAccountId={activeAccountId}
+        onOpenEmail={(email) => handleEmailClick(email)}
         onSelectAccount={(id) => {
           window.location.href = `/inbox?account=${id}`;
         }}

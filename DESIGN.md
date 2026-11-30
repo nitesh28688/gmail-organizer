@@ -1,5 +1,16 @@
 # Linear Mail design system
 
+> 2026-11-30 update: the message list is windowed at a fixed 92px row height with
+> 6-row overscan (`.email-list-window` / `.email-list-spacer` in `globals.css`);
+> keyboard j/k uses absolute row indices and scrolls the focused row into view.
+> The ⌘/Ctrl+K palette now combines commands with debounced Gmail search results
+> (up to 8) in one listbox, aborts stale requests, and opens a result in the
+> reading pane via `onOpenEmail`. Local SMTP copies render in the **SMTP Sent**
+> space from `GET /api/sent`; those rows use their stored snippet instead of a
+> Gmail thread fetch. Row quick actions on synthetic local-sent ids still call
+> Gmail endpoints and may fail — a local-action contract is a follow-up.
+
+
 The visual language is **Haze/glass + Linear Ventures dark gold**. Gold `#C5A85C`
 is the accent in dark mode; light mode uses a darker gold `#7A5C1E` so text and
 filled controls keep their contrast. One authoritative token file:

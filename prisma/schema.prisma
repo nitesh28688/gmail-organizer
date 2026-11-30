@@ -60,6 +60,7 @@ model User {
   emailTrackings EmailTracking[]
   scheduledTasks ScheduledTask[]
   auditRules     AuditRule[]
+  sentMessages   SentMessage[]
 }
 
 model VerificationToken {
@@ -168,6 +169,34 @@ model AuditRule {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+}
+
+/// Local copy of mail sent through third-party SMTP (Gmail has no Sent copy
+/// for those messages). The raw SMTP message is also BCC'd to the identity so
+/// a copy lands in a real mailbox.
+model SentMessage {
+  id          String   @id @default(cuid())
+  userId      String
+  accountId   String
+  aliasId     String?
+  fromAddress String
+  to          String
+  cc          String?
+  subject     String
+  body        String
+  messageId   String?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, accountId, createdAt])
+}
+
+model RateLimitCounter {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  windowStart DateTime
+  count       Int      @default(0)
 }
 
 model ScheduledTask {

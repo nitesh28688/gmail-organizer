@@ -129,6 +129,17 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
 }
 .email-row:hover { background: var(--surface-hover) !important; }
 
+/* ── Virtualized inbox list ──
+   Only rows near the viewport are mounted; spacers preserve total height. */
+.email-list-window { display: flex; flex-direction: column; flex-shrink: 0; width: 100%; }
+.email-list-spacer { flex-shrink: 0; width: 100%; pointer-events: none; }
+.email-row {
+  height: 92px;
+  flex-shrink: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
+}
+
 /* ── Settings layout (stacks on mobile) ── */
 .settings-shell { display: flex; width: 100%; min-height: 100vh; }
 .settings-sidebar {

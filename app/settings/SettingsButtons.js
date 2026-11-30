@@ -176,6 +176,8 @@ export default function SettingsButtons() {
   const [aliasType, setAliasType] = useState("GMAIL_HOSTED");
   const [aliasCredentialId, setAliasCredentialId] = useState("");
   const [credentials, setCredentials] = useState([]);
+  const [smtpForm, setSmtpForm] = useState({ label: "", host: "", port: "465", secure: true, authUser: "", secret: "" });
+  const [smtpStatus, setSmtpStatus] = useState("Save SMTP credential");
   const [aliases, setAliases] = useState([]);
   const [aliasError, setAliasError] = useState("");
 
@@ -414,6 +416,28 @@ export default function SettingsButtons() {
     } catch (e) {
       setAliasStatus(`Error: ${e.message}`);
       setTimeout(() => setAliasStatus("Add Alias"), 4000);
+    }
+  };
+
+  const handleSaveSmtp = async (e) => {
+    e.preventDefault();
+    setSmtpStatus("Saving…");
+    try {
+      const res = await fetch("/api/settings/smtp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...smtpForm, port: Number(smtpForm.port), accountId: aliasAccountId || null }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed");
+      setCredentials(prev => [data.credential, ...prev]);
+      setAliasCredentialId(data.credential.id);
+      setSmtpForm({ label: "", host: "", port: "465", secure: true, authUser: "", secret: "" });
+      setSmtpStatus("Saved — secret encrypted ✅");
+      setTimeout(() => setSmtpStatus("Save SMTP credential"), 5000);
+    } catch (e) {
+      setSmtpStatus(`Error: ${e.message}`);
+      setTimeout(() => setSmtpStatus("Save SMTP credential"), 5000);
     }
   };
 
@@ -688,6 +712,39 @@ export default function SettingsButtons() {
             {aliasStatus}
           </button>
         </form>
+        <details style={{ marginTop: '20px' }}>
+          <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Add an SMTP credential (for domain From addresses)</summary>
+          <form onSubmit={handleSaveSmtp} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '480px', marginTop: '16px' }}>
+            <div>
+              <label htmlFor="smtp-label" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Label</label>
+              <input id="smtp-label" value={smtpForm.label} onChange={e => setSmtpForm({ ...smtpForm, label: e.target.value })} required placeholder="e.g. Zoho — nanoliss.com" style={inputStyle} />
+            </div>
+            <div style={{ display: 'flex', gap: '12px' }}>
+              <div style={{ flex: 2 }}>
+                <label htmlFor="smtp-host" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>SMTP host</label>
+                <input id="smtp-host" value={smtpForm.host} onChange={e => setSmtpForm({ ...smtpForm, host: e.target.value })} required placeholder="smtp.zoho.com" style={inputStyle} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label htmlFor="smtp-port" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Port</label>
+                <input id="smtp-port" type="number" value={smtpForm.port} onChange={e => setSmtpForm({ ...smtpForm, port: e.target.value })} required style={inputStyle} />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="smtp-user" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>SMTP username</label>
+              <input id="smtp-user" value={smtpForm.authUser} onChange={e => setSmtpForm({ ...smtpForm, authUser: e.target.value })} required style={inputStyle} />
+            </div>
+            <div>
+              <label htmlFor="smtp-secret" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>App password / secret</label>
+              <input id="smtp-secret" type="password" autoComplete="off" value={smtpForm.secret} onChange={e => setSmtpForm({ ...smtpForm, secret: e.target.value })} required style={inputStyle} />
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                Encrypted with SMTP_CREDENTIAL_KEY, never displayed again. A copy of every SMTP send is kept in SMTP Sent and BCC&apos;d to the sending identity.
+              </p>
+            </div>
+            <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 24px' }} disabled={smtpStatus === "Saving…"}>
+              {smtpStatus}
+            </button>
+          </form>
+        </details>
         {aliasError && (
           <p role="status" style={{ marginTop: '16px', color: 'var(--warning)', fontSize: '0.9rem' }}>
             {aliasError}. Reconnect the account with alias access, or add the address manually above.

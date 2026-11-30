@@ -1,11 +1,15 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "../../auth/[...nextauth]/route";
 import { prisma } from "../../../../lib/prisma";
+import { checkRateLimit } from "../../../../lib/rateLimit";
 import { NextResponse } from "next/server";
+
+const TOO_MANY = () => NextResponse.json({ error: "Too many requests. Please wait a moment." }, { status: 429 });
 
 export async function GET(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await checkRateLimit(`rules:${session.user.id}`, 60, 60_000))) return TOO_MANY();
 
   const rules = await prisma.auditRule.findMany({
     where: { userId: session.user.id },
@@ -17,6 +21,7 @@ export async function GET(request) {
 export async function POST(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await checkRateLimit(`rules:${session.user.id}`, 60, 60_000))) return TOO_MANY();
 
   const { name, query, labelName, archive = false, markRead = false } = await request.json();
   if (!name || !query || !labelName) {
@@ -32,6 +37,7 @@ export async function POST(request) {
 export async function PATCH(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await checkRateLimit(`rules:${session.user.id}`, 60, 60_000))) return TOO_MANY();
 
   const { id, enabled, name, query, labelName, archive, markRead } = await request.json();
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
@@ -56,6 +62,7 @@ export async function PATCH(request) {
 export async function DELETE(request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await checkRateLimit(`rules:${session.user.id}`, 60, 60_000))) return TOO_MANY();
 
   const { id } = await request.json();
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });

@@ -47,6 +47,7 @@ npm install        # runs prisma generate
 npm run dev        # next dev
 npm run build      # prisma generate && prisma db push && next build
 npm test           # node --test tests/*.test.mjs (MIME + SMTP crypto)
+npm run test:e2e   # playwright smoke suite (needs a server + browser install)
 ```
 
 The local `.env.local` DATABASE_URL is not accepted by Prisma on this machine;
