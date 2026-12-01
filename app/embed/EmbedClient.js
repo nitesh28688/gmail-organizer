@@ -2,23 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import InboxClient from "../inbox/InboxClient";
-
-// Origins allowed to parent an embed. Must match lib/embed-origins.mjs and
-// next.config.mjs frame-ancestors. No wildcards. postMessage is validated both ways.
-const ALLOWED_PARENT_ORIGINS = [
-  "https://console.linearventures.in",
-  "https://admin.nanoliss.com",
-  "https://admin.theclosetstory.com",
-  "https://admin.gobblebypixie.com",
-  "https://admin.sohinirohra.com",
-  "https://admin.manecharacter.shop",
-  "https://admin.sluinternational.com",
-  "https://metareview.linearventures.in",
-];
-
-function isAllowedOrigin(origin) {
-  return ALLOWED_PARENT_ORIGINS.includes(origin);
-}
+import { EMBED_PARENT_ORIGINS, isAllowedParentOrigin } from "../../lib/embed-origins.mjs";
 
 export default function EmbedClient() {
   const [ready, setReady] = useState(false);
@@ -59,7 +43,7 @@ export default function EmbedClient() {
 
     const onMessage = async (event) => {
       // Validate origin against an explicit allowlist; never trust event.data blindly.
-      if (!isAllowedOrigin(event.origin)) return;
+      if (!isAllowedParentOrigin(event.origin)) return;
       const data = event.data || {};
       if (data.target && data.target !== "linear-mail") return;
 
@@ -99,7 +83,7 @@ export default function EmbedClient() {
 
     // Tell the parent we're ready to receive a token (origin-validated parent only).
     if (parentWindow) {
-      for (const origin of ALLOWED_PARENT_ORIGINS) parentWindow.postMessage({ source: "linear-mail", type: "ready" }, origin);
+      for (const origin of EMBED_PARENT_ORIGINS) parentWindow.postMessage({ source: "linear-mail", type: "ready" }, origin);
     }
 
     return () => {

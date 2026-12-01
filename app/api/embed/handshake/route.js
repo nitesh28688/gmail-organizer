@@ -67,7 +67,9 @@ export async function POST(request) {
       source: "embed",
     };
 
-    await runWithTenant(ctx, async () => {
+    // Bootstrap user provisioning runs inside the derived tenant+user scope
+    // even when the resulting session is impersonated (read-only).
+    await runWithTenant({ ...ctx, impersonating: false }, async () => {
       const existing = await tenantPrisma.user.findUnique({
         where: { id: userId },
         select: { id: true, email: true, tenantId: true },
@@ -78,8 +80,7 @@ export async function POST(request) {
           data: { id: userId, email: payload.email, name: null },
         });
       } catch (error) {
-        // Global unique(email): the same address belongs to another tenant.
-        if (error?.code === "P2002") throw new Error("Email belongs to another tenant");
+        if (error?.code === "P2002") throw new Error("Email belongs to another user in this tenant");
         throw error;
       }
     });

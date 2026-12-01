@@ -266,6 +266,12 @@ export default function LoginPortal() {
           >
             Privacy Policy
           </Link>
+          <Link href="/terms" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}
+            onMouseOver={e => e.currentTarget.style.color = 'var(--text-primary)'}
+            onMouseOut={e => e.currentTarget.style.color = 'var(--text-muted)'}
+          >
+            Terms of Service
+          </Link>
         </div>
       </footer>
     </div>

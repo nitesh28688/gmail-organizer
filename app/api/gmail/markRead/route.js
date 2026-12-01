@@ -1,21 +1,23 @@
-import { getTenantSession } from "../../../../lib/tenant.js";
-import { markAsRead } from "../../../../lib/gmail";
+import { isReadOnlyError, withTenantSession } from "../../../../lib/tenant.js";
+import { markAsRead } from "../../../../lib/gmail.js";
 import { NextResponse } from "next/server";
 
 export async function POST(request) {
-  const session = await getTenantSession();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return withTenantSession(async (session) => {
+    try {
+      const { messages } = await request.json();
+      if (!messages || !Array.isArray(messages) || messages.length === 0) {
+        return NextResponse.json({ error: "Messages required" }, { status: 400 });
+      }
 
-  try {
-    const { messages } = await request.json();
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
-      return NextResponse.json({ error: "Messages required" }, { status: 400 });
+      await markAsRead(session.user.id, messages);
+      return NextResponse.json({ success: true });
+    } catch (error) {
+      if (isReadOnlyError(error)) {
+        return NextResponse.json({ error: "Read-only session" }, { status: 403 });
+      }
+      console.error("Mark Read Error:", error?.message || "unknown error");
+      return NextResponse.json({ error: "Request failed" }, { status: 500 });
     }
-
-    await markAsRead(session.user.id, messages);
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error("Mark Read Error:", error?.message || "unknown error");
-    return NextResponse.json({ error: "Request failed" }, { status: 500 });
-  }
+  });
 }

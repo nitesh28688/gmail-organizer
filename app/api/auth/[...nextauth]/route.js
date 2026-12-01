@@ -1,7 +1,8 @@
 import NextAuth from "next-auth"
 import GoogleProvider from "next-auth/providers/google"
 import { PrismaAdapter } from "@auth/prisma-adapter"
-import { systemPrisma as prisma } from "../../../../lib/tenant"
+import { randomUUID } from "node:crypto"
+import { DEFAULT_TENANT_CLIENT_ID, systemPrisma as prisma } from "../../../../lib/tenant"
 
 function publicUrl() {
   const raw = process.env.APP_URL || process.env.NEXTAUTH_URL;
@@ -29,8 +30,70 @@ const allowlist = (value) =>
 const allowedEmails = allowlist(process.env.ALLOWED_EMAILS);
 const allowedDomains = allowlist(process.env.ALLOWED_EMAIL_DOMAINS);
 
+function createStandaloneTenantAdapter(systemDb) {
+  const base = PrismaAdapter(systemDb);
+  return {
+    ...base,
+    async createUser({ id: _ignored, ...data }) {
+      const suffix = randomUUID().replace(/-/g, "").slice(0, 20);
+      const tenantId = `tenant_u_${suffix}`;
+      const clientId = `${DEFAULT_TENANT_CLIENT_ID}:${suffix}`;
+      return systemDb.$transaction(async (tx) => {
+        await tx.tenant.create({
+          data: { id: tenantId, clientId, name: data.email || "Standalone User" },
+        });
+        const clean = {};
+        for (const [k, v] of Object.entries(data)) {
+          if (v !== undefined) clean[k] = v;
+        }
+        return tx.user.create({
+          data: { ...clean, tenantId },
+        });
+      });
+    },
+    async getUserByEmail(email) {
+      if (!email) return null;
+      return systemDb.user.findFirst({
+        where: {
+          email,
+          tenant: {
+            OR: [
+              { clientId: DEFAULT_TENANT_CLIENT_ID },
+              { clientId: { startsWith: `${DEFAULT_TENANT_CLIENT_ID}:` } },
+            ],
+          },
+        },
+      });
+    },
+    async linkAccount(data) {
+      const user = await systemDb.user.findUnique({
+        where: { id: data.userId },
+        select: { tenantId: true },
+      });
+      if (!user) throw new Error("User not found while linking account");
+      return systemDb.account.create({
+        data: { ...data, tenantId: user.tenantId },
+      });
+    },
+    async createSession(data) {
+      const user = await systemDb.user.findUnique({
+        where: { id: data.userId },
+        select: { tenantId: true },
+      });
+      if (!user) throw new Error("User not found while creating session");
+      const clean = {};
+      for (const [k, v] of Object.entries(data)) {
+        if (v !== undefined) clean[k] = v;
+      }
+      return systemDb.session.create({
+        data: { ...clean, tenantId: user.tenantId },
+      });
+    },
+  };
+}
+
 export const authOptions = {
-  adapter: PrismaAdapter(prisma),
+  adapter: createStandaloneTenantAdapter(prisma),
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID,

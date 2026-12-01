@@ -31,23 +31,19 @@ function InboxFallback() {
   );
 }
 
-export default async function InboxLayout({ children, searchParams }) {
+export default async function InboxLayout({ children }) {
   const session = await getServerSession(authOptions);
-  const embed = searchParams?.embed === "1";
 
-  // Embedded mode (`?embed=1`) can use the /api/embed handshake instead of a
-  // standalone session; standalone still requires Google OAuth.
-  if (!session?.user && !embed) {
+  // Standalone /inbox requires Google OAuth; iframe embedding uses /embed.
+  if (!session?.user) {
     redirect("/");
   }
 
   return (
     <div className="h-screen flex" style={{ display: 'flex', width: '100vw', height: '100vh', overflow: 'hidden' }}>
-      {!embed && (
-        <Suspense fallback={<SidebarFallback />}>
-          <SidebarClient userEmail={session.user.email} />
-        </Suspense>
-      )}
+      <Suspense fallback={<SidebarFallback />}>
+        <SidebarClient userEmail={session.user.email} />
+      </Suspense>
 
       {/* Main Content Area */}
       <main style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>

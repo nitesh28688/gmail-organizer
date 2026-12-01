@@ -39,6 +39,7 @@ export default function SidebarClient({ userEmail }) {
 
   const currentSpace = searchParams.get("space") || "All Mail";
   const activeAccountId = searchParams.get("account") || "";
+  const isEmbed = searchParams.get("embed") === "1";
 
   const [accounts, setAccounts] = useState([]);
   const [sessionEmail, setSessionEmail] = useState("");
@@ -87,8 +88,9 @@ export default function SidebarClient({ userEmail }) {
     }
   }, [isDarkMode]);
 
-  // Fetch accounts on mount
+  // Fetch accounts on mount (skipped in embed mode where outer chrome is hidden)
   useEffect(() => {
+    if (isEmbed) return;
     const fetchAccounts = async () => {
       const res = await fetch("/api/gmail/accounts");
       const data = await res.json();
@@ -101,11 +103,11 @@ export default function SidebarClient({ userEmail }) {
       }
     };
     fetchAccounts();
-  }, [activeAccountId, router]);
+  }, [activeAccountId, isEmbed, router]);
 
   // Fetch spaces and contacts when account changes
   useEffect(() => {
-    if (!activeAccountId) return;
+    if (isEmbed || !activeAccountId) return;
     const fetchSpaces = async () => {
       const res = await fetch(`/api/gmail/spaces?accountId=${activeAccountId}`);
       const data = await res.json();
@@ -118,7 +120,7 @@ export default function SidebarClient({ userEmail }) {
     };
     fetchSpaces();
     fetchContacts();
-  }, [activeAccountId]);
+  }, [activeAccountId, isEmbed]);
 
   const fetchCounts = useCallback(async (fresh = false) => {
     if (!activeAccountId || spaces.length === 0) return;
@@ -281,6 +283,8 @@ export default function SidebarClient({ userEmail }) {
       </div>
     );
   };
+
+  if (isEmbed) return null;
 
   return (
     <>

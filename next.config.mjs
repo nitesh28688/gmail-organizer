@@ -1,17 +1,9 @@
+import { EMBED_PARENT_ORIGINS } from "./lib/embed-origins.mjs";
+
 /** @type {import('next').NextConfig} */
 const isDev = process.env.NODE_ENV === "development";
 
-const frameAncestors = [
-  "'self'",
-  "https://console.linearventures.in",
-  "https://admin.nanoliss.com",
-  "https://admin.theclosetstory.com",
-  "https://admin.gobblebypixie.com",
-  "https://admin.sohinirohra.com",
-  "https://admin.manecharacter.shop",
-  "https://admin.sluinternational.com",
-  "https://metareview.linearventures.in",
-].join(" ");
+const frameAncestors = ["'self'", ...EMBED_PARENT_ORIGINS].join(" ");
 
 const cspHeader = `
   default-src 'self';

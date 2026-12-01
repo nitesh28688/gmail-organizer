@@ -1,9 +1,9 @@
-import { getTenantSession } from "../../../../lib/tenant.js";
+import { assertWritableRequest, isReadOnlyError, withTenantSession } from "../../../../lib/tenant.js";
 import { NextResponse } from "next/server";
 import { isIP } from "node:net";
 import { lookup } from "node:dns/promises";
-import { sendEmail } from "../../../../lib/gmail";
-import { checkRateLimit } from "../../../../lib/rateLimit";
+import { sendEmail } from "../../../../lib/gmail.js";
+import { checkRateLimit } from "../../../../lib/rateLimit.js";
 
 function isPrivateIp(address) {
   if (address.includes(":")) {
@@ -37,43 +37,43 @@ async function safeHttpsUrl(raw) {
 }
 
 export async function POST(request) {
-  const session = await getTenantSession();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  if (!(await checkRateLimit(`unsubscribe:${session.user.id}`, 10, 60_000))) {
-    return NextResponse.json({ error: "Too many requests. Please wait a moment." }, { status: 429 });
-  }
-
-  try {
-    const { url, accountId } = await request.json();
-    if (!url || !accountId) return NextResponse.json({ error: "Missing parameters" }, { status: 400 });
-
-    if (url.startsWith("mailto:")) {
-      const emailAddress = url.slice(7).split("?")[0];
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailAddress)) {
-        return NextResponse.json({ error: "Invalid unsubscribe address" }, { status: 400 });
-      }
-      // From is resolved server-side from the account's verified alias.
-      await sendEmail(session.user.id, accountId, {
-        to: emailAddress,
-        subject: "Unsubscribe",
-        body: "Please unsubscribe me from this list.",
-      });
-      return NextResponse.json({ success: true, method: "email" });
+  return withTenantSession(async (session) => {
+    if (!(await checkRateLimit(`unsubscribe:${session.user.id}`, 10, 60_000))) {
+      return NextResponse.json({ error: "Too many requests. Please wait a moment." }, { status: 429 });
     }
 
-    const safeUrl = await safeHttpsUrl(url);
-    // Single request, no redirects, bounded time. Never chain POST -> GET:
-    // that double-fires side effects on servers that accept the POST.
-    await fetch(safeUrl, {
-      method: "POST",
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-      headers: { "User-Agent": "LinearMail-Unsubscribe/1.0" },
-    });
-    return NextResponse.json({ success: true, method: "http" });
-  } catch (error) {
-    console.error("Unsubscribe failed:", error?.message || "unknown error");
-    return NextResponse.json({ error: "Failed to unsubscribe" }, { status: 400 });
-  }
+    try {
+      assertWritableRequest();
+      const { url, accountId } = await request.json();
+      if (!url || !accountId) return NextResponse.json({ error: "Missing parameters" }, { status: 400 });
+
+      if (url.startsWith("mailto:")) {
+        const emailAddress = url.slice(7).split("?")[0];
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailAddress)) {
+          return NextResponse.json({ error: "Invalid unsubscribe address" }, { status: 400 });
+        }
+        await sendEmail(session.user.id, accountId, {
+          to: emailAddress,
+          subject: "Unsubscribe",
+          body: "Please unsubscribe me from this list.",
+        });
+        return NextResponse.json({ success: true, method: "email" });
+      }
+
+      const safeUrl = await safeHttpsUrl(url);
+      await fetch(safeUrl, {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(8000),
+        headers: { "User-Agent": "LinearMail-Unsubscribe/1.0" },
+      });
+      return NextResponse.json({ success: true, method: "http" });
+    } catch (error) {
+      if (isReadOnlyError(error)) {
+        return NextResponse.json({ error: "Read-only session" }, { status: 403 });
+      }
+      console.error("Unsubscribe failed:", error?.message || "unknown error");
+      return NextResponse.json({ error: "Failed to unsubscribe" }, { status: 400 });
+    }
+  });
 }

@@ -58,6 +58,9 @@ model Account {
   @@unique([provider, providerAccountId])
   @@index([tenantId])
   @@index([userId])
+  @@index([tenantId, userId])
+  @@index([userId, provider])
+  @@index([provider, gmailAddress])
 
   aliases         Alias[]
   smtpCredentials SmtpCredential[]
@@ -73,13 +76,15 @@ model Session {
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([userId])
+  @@index([tenantId, userId])
 }
 
 model User {
   id            String    @id @default(cuid())
   tenantId      String    @default("tenant_default")
   name          String?
-  email         String?   @unique
+  email         String?
   emailVerified DateTime?
   image         String?
   signature     String?   // User's email signature
@@ -97,7 +102,9 @@ model User {
   auditRules     AuditRule[]
   sentMessages   SentMessage[]
 
+  @@unique([tenantId, email])
   @@index([tenantId])
+  @@index([email])
 }
 
 model VerificationToken {
@@ -120,6 +127,8 @@ model Label {
   filters Filter[]
 
   @@index([tenantId])
+  @@index([userId])
+  @@index([tenantId, userId])
 }
 
 model Filter {
@@ -137,6 +146,8 @@ model Filter {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([userId])
+  @@index([tenantId, userId])
 }
 
 /// Source of truth for the composer's From identity. Gmail's sendAs API is
@@ -166,6 +177,8 @@ model Alias {
   @@index([tenantId])
   @@index([accountId, sendAsEmail])
   @@index([userId])
+  @@index([tenantId, userId])
+  @@index([userId, accountId, active])
 }
 
 /// Encrypted third-party SMTP credentials. `secretCiphertext` is AES-256-GCM
@@ -195,6 +208,7 @@ model SmtpCredential {
 
   @@index([tenantId])
   @@index([userId])
+  @@index([tenantId, userId])
 }
 
 model EmailTracking {
@@ -211,6 +225,8 @@ model EmailTracking {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([userId])
+  @@index([tenantId, userId])
 }
 
 model AuditRule {
@@ -228,6 +244,8 @@ model AuditRule {
   createdAt DateTime @default(now())
 
   @@index([tenantId])
+  @@index([userId])
+  @@index([tenantId, userId])
 }
 
 /// Local copy of mail sent through third-party SMTP (Gmail has no Sent copy
@@ -252,6 +270,7 @@ model SentMessage {
 
   @@index([tenantId])
   @@index([userId, accountId, createdAt])
+  @@index([tenantId, userId])
 }
 
 model RateLimitCounter {
@@ -264,6 +283,7 @@ model RateLimitCounter {
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
   @@index([tenantId])
+  @@index([tenantId, key])
 }
 
 model ScheduledTask {
@@ -281,5 +301,8 @@ model ScheduledTask {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([userId])
+  @@index([tenantId, userId])
   @@index([status, executeAt])
+  @@index([tenantId, userId, status, executeAt])
 }

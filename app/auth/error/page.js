@@ -14,7 +14,7 @@ function ErrorContent() {
   } else if (error === "Verification") {
     errorMessage = "The verification link has expired or has already been used.";
   } else if (error === "Configuration") {
-    errorMessage = "There is a problem with the server configuration. Please ensure you have triggered a Redeploy in Vercel so the Google Client ID and Secret are loaded.";
+    errorMessage = "There is a problem with the server configuration. Please verify the OAuth environment variables and restart the server.";
   }
 
   return (

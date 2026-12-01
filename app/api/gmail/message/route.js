@@ -1,23 +1,22 @@
-import { getTenantSession } from "../../../../lib/tenant.js";
-import { getEmailBody } from "../../../../lib/gmail";
+import { withTenantSession } from "../../../../lib/tenant.js";
+import { getEmailBody } from "../../../../lib/gmail.js";
 import { NextResponse } from "next/server";
 
 export async function GET(request) {
-  const session = await getTenantSession();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return withTenantSession(async (session) => {
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get("id");
+    const accountId = searchParams.get("accountId");
 
-  const { searchParams } = new URL(request.url);
-  const id = searchParams.get("id");
-  const accountId = searchParams.get("accountId");
+    if (!id) return NextResponse.json({ error: "Message ID required" }, { status: 400 });
+    if (!accountId) return NextResponse.json({ error: "Account ID required" }, { status: 400 });
 
-  if (!id) return NextResponse.json({ error: "Message ID required" }, { status: 400 });
-  if (!accountId) return NextResponse.json({ error: "Account ID required" }, { status: 400 });
-
-  try {
-    const email = await getEmailBody(session.user.id, accountId, id);
-    return NextResponse.json({ email });
-  } catch (error) {
-    console.error("Fetch Email Body Error:", error?.message || "unknown error");
-    return NextResponse.json({ error: "Request failed" }, { status: 500 });
-  }
+    try {
+      const email = await getEmailBody(session.user.id, accountId, id);
+      return NextResponse.json({ email });
+    } catch (error) {
+      console.error("Fetch Email Body Error:", error?.message || "unknown error");
+      return NextResponse.json({ error: "Request failed" }, { status: 500 });
+    }
+  });
 }

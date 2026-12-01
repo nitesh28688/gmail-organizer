@@ -1,20 +1,11 @@
 import { NextResponse } from "next/server";
-import { createHash, timingSafeEqual } from "node:crypto";
 import { systemPrisma as prisma } from "../../../../lib/tenant";
-
-function isAuthorized(request) {
-  const secret = process.env.PUBSUB_WEBHOOK_SECRET;
-  if (!secret) return false;
-  const header = request.headers.get("x-pubsub-secret") || "";
-  const expected = createHash("sha256").update(secret).digest();
-  const actual = createHash("sha256").update(header).digest();
-  return timingSafeEqual(expected, actual);
-}
+import { verifyPubsubAuthorization } from "../../../../lib/webhook-auth.js";
 
 export async function POST(request) {
   // Pub/Sub push notifications mutate tenant state. Require a secret in the
   // subscription's push config (attributes or x-pubsub-secret header).
-  if (!isAuthorized(request)) {
+  if (!verifyPubsubAuthorization(request.headers.get("x-pubsub-secret"))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
