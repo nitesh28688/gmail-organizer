@@ -35,10 +35,11 @@ export const authOptions = {
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      // Google is the only provider and verifies email ownership; legacy rows
-      // in this deployment need email-based linking or sign-in fails with
-      // OAuthAccountNotLinked. Restrict with ALLOWED_EMAILS in production.
-      allowDangerousEmailAccountLinking: true,
+      // Do NOT link a second Google account into an already-signed-in user.
+      // Signing in with a different account starts a separate Linear Mail user;
+      // linking accounts explicitly must not be implicit. Restrict who can sign
+      // in with ALLOWED_EMAILS / ALLOWED_EMAIL_DOMAINS. (Previously true.)
+      allowDangerousEmailAccountLinking: false,
       authorization: {
         params: {
           prompt: "consent",
