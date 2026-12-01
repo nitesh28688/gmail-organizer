@@ -26,7 +26,7 @@ Required in production: `DATABASE_URL` (`postgresql://…`), `POSTGRES_URL`,
 `APP_URL` or `NEXTAUTH_URL`, `CRON_SECRET` (cron bearer; box cron now), and
 `PUBSUB_WEBHOOK_SECRET` (Pub/Sub push header) if webhooks are enabled.
 Optional hardening: `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` (sign-in
-allowlist), `OWNER_EMAILS` (SMTP credential writes), `GMAIL_SENDAS_SCOPES=false`
+allowlist), `OWNER_EMAILS` (SMTP credential writes; owner list), `GMAIL_SENDAS_SCOPES=false`
 to drop send-as OAuth scopes, and `SMTP_CREDENTIAL_KEY` (base64 32-byte AES key)
 to enable third-party SMTP aliases. Secrets are referenced by location only —
 never printed or committed.
