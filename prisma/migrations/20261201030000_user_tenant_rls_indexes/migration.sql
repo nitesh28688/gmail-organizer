@@ -20,7 +20,14 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE O
 
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'linear_mail_app') THEN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'linear_mail_app')
+     AND NOT EXISTS (
+       SELECT 1
+       FROM pg_auth_members m
+       JOIN pg_roles r ON r.oid = m.roleid
+       JOIN pg_roles u ON u.oid = m.member
+       WHERE r.rolname = 'lm_system' AND u.rolname = 'linear_mail_app'
+     ) THEN
     EXECUTE 'GRANT lm_system TO linear_mail_app WITH INHERIT FALSE, SET TRUE';
   END IF;
 END
