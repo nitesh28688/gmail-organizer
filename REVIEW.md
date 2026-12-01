@@ -265,6 +265,12 @@ Required before embedding: (1) finish the UX/correctness work below, (2) choose 
 
 ---
 
+## 4H. Linear Cloud deploy conflict incident 2026-12-01 (resolved)
+
+A manual `docker compose up --force-recreate` while a Linear Cloud service deploy was in flight caused `Conflict: container name ... already in use`; Linear Cloud reported **Deploy failed** and its automatic rollback could not retag the previous image (`No such image`). **Resolved:** removed conflicting containers, one `linear-mail` container `Up (healthy)`, `linear-mail:latest`, `/api/health` + `/embed` 200; Linear Cloud next run **reported live**. **Lesson (measured):** don't manually `docker compose up/build` a service while Linear Cloud is auto-deploying it; let Cloud own it. Not a code regression.
+
+---
+
 ## 5. Decisions still needed from the owner
 
 1. SMTP provider for third-party aliases (Zoho Mail Free has SMTP but no IMAP; Workspace Base is a paid owner action). Which account+alias pairs use it? **See §4E for the OCI Email Delivery / Resend / SMTP2GO proposal and §4F for the Console exposure.**
