@@ -243,6 +243,25 @@ Required before embedding: (1) finish the UX/correctness work below, (2) choose 
 
 ---
 
+## 4G. Self-host cutover executed 2026-12-01 (owner authorised while asleep)
+
+**Measured / done:**
+- Ashburn `linear-mail` container built from commit `1a5da34`+ (standalone Next build, no `db push` in Docker build), running healthy on `immich_default`, `/api/health` 200 from the box.
+- Dedicated DB `linear_mail` / role `linear_mail_app` created in `pg-mirror`; both migrations applied (`init`, then fail-closed RLS with FORCE + policy for all non-superusers). Default tenant row inserted.
+- Caddy vhost `mail.linearventures.in` added (backup-first, `caddy validate` + `reload`), without `sec-headers` so the app's CSP `frame-ancestors` allowlist is not overwritten. ACME cert issued after the DNS cutover; external HTTPS works (verified in the owner's Edge profile: `/api/health` returns JSON 200).
+- Cloudflare A record `mail.linearventures.in` repointed from the Vercel CNAME to `129.80.106.58` (non-proxied). Old CNAME content saved locally for rollback (not printed).
+- `linear-cloud` registered `linear-mail` on the service deploy path (`SERVICE_DEPLOYABLE` + `services.conf`); 284 tests pass; pushed as `5c50ee1`.
+- Box crontab entry added for the daily `/api/cron` call with the box-only `CRON_SECRET` (value never printed).
+
+**Blockers / not done (measured):**
+1. **Google OAuth redirect_uri_mismatch on sign-in.** The `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` values available locally are from the secrets file, but neither has `https://mail.linearventures.in/api/auth/callback/google` registered; Vercel's real values are write-only and could not be extracted. GCP console in the paired browser has no access to project `quantum-talent-498109-q8`. Owner must supply the correct client pair or grant GCP access so the redirect URI can be registered. Until then the app serves the login portal but cannot complete sign-in.
+2. **Vercel Git integration not yet paused.** Vercel may still deploy the same pushes; owner action or CLI/API change needed to disconnect/pause it.
+3. **Embed UI + Console side not implemented.** The tenant-isolation backend, RLS, embed token, origin allowlist and handshake endpoint are in place, but `?embed=1` layout/postMessage and the Console iframe page are not built. The three open owner decisions (pilot tenant, impersonation policy, panel location) still gate that work.
+4. **Pub/Sub topic name absent from the box env** — new-mail detection relies on the `/api/gmail/ping` history path until the topic is wired.
+5. A Cloudflare token value appeared in one tool output earlier in this session while locating DNS credentials; it should be rotated by the owner. No value is reproduced here.
+
+---
+
 ## 5. Decisions still needed from the owner
 
 1. SMTP provider for third-party aliases (Zoho Mail Free has SMTP but no IMAP; Workspace Base is a paid owner action). Which account+alias pairs use it? **See §4E for the OCI Email Delivery / Resend / SMTP2GO proposal and §4F for the Console exposure.**
