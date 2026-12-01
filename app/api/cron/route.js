@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { prisma } from "../../../lib/prisma";
+import { systemPrisma as prisma, enterTenant, DEFAULT_TENANT_ID } from "../../../lib/tenant";
 import { sendEmail, unsnoozeMessages, getGmailClient } from "../../../lib/gmail";
 
 function isAuthorized(request) {
@@ -18,6 +18,10 @@ export async function GET(request) {
   if (!isAuthorized(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  // Cron has no user session: run in the deterministic default tenant so RLS
+  // and lib/gmail.js queries are scoped rather than failing closed.
+  enterTenant({ tenantId: DEFAULT_TENANT_ID, impersonating: false, source: "cron" });
 
   try {
     const now = new Date();

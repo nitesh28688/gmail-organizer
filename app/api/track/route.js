@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { prisma } from "../../../lib/prisma";
+import { systemPrisma as prisma } from "../../../lib/tenant";
 import { checkRateLimit } from "../../../lib/rateLimit";
 
 const TRANSPARENT_GIF = Buffer.from(

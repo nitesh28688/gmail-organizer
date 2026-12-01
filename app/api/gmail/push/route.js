@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { prisma } from "../../../../lib/prisma";
+import { systemPrisma as prisma } from "../../../../lib/tenant";
 
 function isAuthorized(request) {
   const secret = process.env.PUBSUB_WEBHOOK_SECRET;
