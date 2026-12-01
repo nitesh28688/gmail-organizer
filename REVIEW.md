@@ -271,6 +271,17 @@ A manual `docker compose up --force-recreate` while a Linear Cloud service deplo
 
 ---
 
+## 4I. Multi-tenant user-scoped RLS, concurrency & readiness pass (2026-12-01)
+
+- **Concurrency-safe tenant/user scoping (`lib/tenant.js`):** removed `setGlobalCtx`, `globalThis[Symbol.for("linear-mail.tenant-context")]` fallback, and `enterTenant`/`storage.enterWith` (which lost context across `await` boundaries). `getTenantSession()` always re-resolves NextAuth or `x-lm-embed-session` fresh; every authenticated API route runs inside `withTenantSession`/`runWithTenant` (`AsyncLocalStorage.run`), sharing only the `AsyncLocalStorage` mechanism across server chunks. Fixed `scopeQueryArgs` case mismatch (`prop` on `PrismaClient` is camelCase), enforced `AND` intersection with `(tenantId, userId)` (`id` on `User`), blocked `Tenant`/`VerificationToken` and `$`-methods on `tenantPrisma`, and split `systemPrisma` onto an explicit `lm_system` role (`SET LOCAL ROLE lm_system`, `NOBYPASSRLS`, `WITH INHERIT FALSE`).
+- **Impersonation read-only boundary (`lib/gmail.js`, routes):** wired `readOnlyGmail` in `getGmailClient()` and `assertWritableRequest()` in `sendEmail()` and all Gmail mutation routes, returning `403` (`isReadOnlyError`) on writes while impersonating.
+- **Per-user tenant + user-scoped RLS + indexes (`20261201030000_user_tenant_rls_indexes`):** created `lm_system` (`NOLOGIN`, `NOBYPASSRLS`), replaced global `User.email @unique` with `@@unique([tenantId, email])` + `User_email_idx` (and scoped standalone `getUserByEmail` in NextAuth adapter), migrated existing standalone owners into per-user `Tenant` rows (`tenant_u_<id>`), updated RLS policies to check both `app.current_tenant_id` and `app.current_user_id` (`FORCE ROW LEVEL SECURITY`) plus `VerificationToken` (`lm_system`-only), and added composite RLS/query indexes verified with `EXPLAIN (ANALYZE, BUFFERS)`.
+- **Embed CSP & verification readiness:** `next.config.mjs` and `app/embed/EmbedClient.js` now share `EMBED_PARENT_ORIGINS` from `lib/embed-origins.mjs`; removed `-Content-Security-Policy` from Caddy's `mail.linearventures.in` block so `Content-Security-Policy` (`frame-ancestors`) is emitted live; updated `/privacy` to match `openid email profile gmail.modify` (removing stale `gmail.settings.*`) and added `/terms`.
+- **Backups:** added `/home/ubuntu/pg/linear_mail_backup.sh` (`15 4,16 * * *` cron → R2 `lv-db-backups/linear-mail/` + Mumbai `/home/ubuntu/backups/linear-mail-db/`) and verified restore drill into a throwaway PG database (`BACKUPS.md` Row 17).
+- **Still open / owner-gated:** `linearventures.in@gmail.com` still lacks `gmail.modify` (needs OAuth re-grant); Google OAuth app verification + demo video + CASA pending; GCP Pub/Sub `PushConfig.attributes['x-pubsub-secret']` must be set by owner via `gcloud`/API; secret rotation/history cleanup owner-gated; Console embed integration (3 decisions: pilot tenant, impersonation policy, panel location) not started; Resend signup/DNS/controlled send owner-gated.
+
+---
+
 ## 5. Decisions still needed from the owner
 
 1. SMTP provider for third-party aliases (Zoho Mail Free has SMTP but no IMAP; Workspace Base is a paid owner action). Which account+alias pairs use it? **See §4E for the OCI Email Delivery / Resend / SMTP2GO proposal and §4F for the Console exposure.**

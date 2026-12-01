@@ -54,16 +54,16 @@ npm install        # runs prisma generate
 npm run dev        # next dev
 npm run build      # local: prisma generate && prisma db push && next build
 # production self-host (Ashburn, Docker): npm run build:docker && npx prisma migrate deploy
-npm test           # node --test tests/*.test.mjs (MIME + SMTP crypto)
+npm test           # node --test tests/*.test.mjs (MIME, SMTP crypto, concurrency, RLS, embed, webhook auth)
 npm run test:e2e   # playwright smoke suite (needs a server + browser install)
 ```
 
 The local `.env.local` DATABASE_URL is not accepted by Prisma on this machine;
-for local build checks prefer `npx next build` and report the exact output.
+for local build checks prefer `npx next build` (with `NEXTAUTH_URL` set if blank) and report the exact output.
 
 ## Deployment
 
-**Self-hosted on Ashburn, not Vercel.** Production is `https://mail.linearventures.in`, container `linear-mail` on `immich_default`, `DATABASE_URL` → `pg-mirror` database `linear_mail`, Caddy vhost. No Vercel deploys; Vercel Git integration disconnected; `vercel.json` cron is inert on production; cron runs on the box. **Deploys go through Linear Cloud's service path** (`linear-mail` registered in `linear-cloud`; push to `origin/main`). Schema is applied with committed migrations `npx prisma migrate deploy`, never `prisma db push` on live data. **Postgres RLS is fail-closed** — use `systemPrisma`/`tenantPrisma`, never base `prisma`. See `REVIEW.md` §4G. (Historical note: this app was previously hosted on Vercel; old messages were not migrated.)
+**Self-hosted on Ashburn, not Vercel.** Production is `https://mail.linearventures.in`, container `linear-mail` on `immich_default`, `DATABASE_URL` → `pg-mirror` database `linear_mail`, Caddy vhost. No Vercel deploys; Vercel Git integration disconnected; `vercel.json` cron is inert on production; cron runs on the box. **Deploys go through Linear Cloud's service path** (`linear-mail` registered in `linear-cloud`; push to `origin/main`). Schema is applied with committed migrations `npx prisma migrate deploy`, never `prisma db push` on live data. **Postgres RLS is fail-closed** — routes use `withTenantSession`/`runWithTenant` (`AsyncLocalStorage`, no `globalThis` request identity) so `tenantPrisma` sets `app.current_tenant_id` and `app.current_user_id`; `systemPrisma` runs via the explicit `lm_system` role (`NOBYPASSRLS`) for bootstrap/system paths only; never use base `prisma` on tenant-scoped tables. Impersonated embed sessions enforce read-only across `tenantPrisma` writes, Gmail API mutations (`readOnlyGmail`), and SMTP sends (`assertWritableRequest`). Public legal pages live at `/privacy` and `/terms`. Scheduled backups run via `/home/ubuntu/pg/linear_mail_backup.sh` (`15 4,16 * * *`) to R2 (`lv-db-backups/linear-mail/`) and Mumbai (`/home/ubuntu/backups/linear-mail-db/`). See `REVIEW.md` §4G and §4I. (Historical note: this app was previously hosted on Vercel; old messages were not migrated.)
 
 ## Review
 
