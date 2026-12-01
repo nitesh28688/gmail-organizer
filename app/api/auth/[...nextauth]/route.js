@@ -1,7 +1,7 @@
 import NextAuth from "next-auth"
 import GoogleProvider from "next-auth/providers/google"
 import { PrismaAdapter } from "@auth/prisma-adapter"
-import { prisma } from "../../../../lib/prisma"
+import { systemPrisma as prisma } from "../../../../lib/tenant"
 
 function publicUrl() {
   const raw = process.env.APP_URL || process.env.NEXTAUTH_URL;
