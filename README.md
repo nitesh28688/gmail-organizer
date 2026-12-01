@@ -23,7 +23,7 @@ purging it from git history is a separate owner-approved action.
 
 Required in production: `DATABASE_URL` (`postgresql://…`), `POSTGRES_URL`,
 `NEXTAUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, a canonical
-`APP_URL` or `NEXTAUTH_URL`, `CRON_SECRET` (Vercel cron bearer), and
+`APP_URL` or `NEXTAUTH_URL`, `CRON_SECRET` (cron bearer; box cron now), and
 `PUBSUB_WEBHOOK_SECRET` (Pub/Sub push header) if webhooks are enabled.
 Optional hardening: `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` (sign-in
 allowlist), `OWNER_EMAILS` (SMTP credential writes), `GMAIL_SENDAS_SCOPES=false`
@@ -52,13 +52,18 @@ plan; no signup, DNS or send is authorised by this note.
 ```bash
 npm install        # runs prisma generate
 npm run dev        # next dev
-npm run build      # prisma generate && prisma db push && next build
+npm run build      # local: prisma generate && prisma db push && next build
+# production self-host (Ashburn, Docker): npm run build:docker && npx prisma migrate deploy
 npm test           # node --test tests/*.test.mjs (MIME + SMTP crypto)
 npm run test:e2e   # playwright smoke suite (needs a server + browser install)
 ```
 
 The local `.env.local` DATABASE_URL is not accepted by Prisma on this machine;
 for local build checks prefer `npx next build` and report the exact output.
+
+## Deployment
+
+**Self-hosted on Ashburn, not Vercel.** Production is `https://mail.linearventures.in`, container `linear-mail` on `immich_default`, `DATABASE_URL` → `pg-mirror` database `linear_mail`, Caddy vhost. No Vercel deploys; Vercel Git integration disconnected; `vercel.json` cron is inert on production; cron runs on the box. **Deploys go through Linear Cloud's service path** (`linear-mail` registered in `linear-cloud`; push to `origin/main`). Schema is applied with committed migrations `npx prisma migrate deploy`, never `prisma db push` on live data. **Postgres RLS is fail-closed** — use `systemPrisma`/`tenantPrisma`, never base `prisma`. See `REVIEW.md` §4G. (Historical note: this app was previously hosted on Vercel; old messages were not migrated.)
 
 ## Review
 

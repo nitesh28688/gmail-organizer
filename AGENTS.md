@@ -27,7 +27,8 @@ Multi-account Gmail organizer for the Linear Ventures mailboxes. Next.js 16.2.9,
 
 - This is Next.js 16 — read `node_modules/next/dist/docs/` before writing code; heed deprecation notices.
 - `npm test` runs `node --test tests/*.test.mjs` (MIME safety and SMTP secret encryption). Keep it green with `npm run lint` and `npx next build`.
-- `npm run build` runs `npx prisma generate && npx prisma db push && next build`. The local `.env.local` DATABASE_URL is reported unusable by Prisma locally; verify before relying on it, and prefer `npx next build` for local checks.
+- `npm run build` runs `npx prisma generate && npx prisma db push && next build` (local convenience; `prisma db push` is a data-loss risk on live data). **Self-host Docker uses `build:docker` = `prisma generate && next build`, and production schema is applied with committed migrations `npx prisma migrate deploy`, not `db push`.** The local `.env.local` DATABASE_URL is reported unusable by Prisma locally; verify before relying on it, and prefer `npx next build` for local checks.
+- **Production is self-hosted on Ashburn**, not Vercel. Live `https://mail.linearventures.in`; `DATABASE_URL` points at `pg-mirror` database `linear_mail`; Caddy vhost; **deploys go through Linear Cloud's service path** (`linear-mail` registered). No Vercel deploys; `vercel.json` cron is inert on production; cron runs on the box. **Postgres RLS is fail-closed** — app code must set `app.current_tenant_id`; use `systemPrisma`/`tenantPrisma`, never base `prisma`, on tenant-scoped tables.
 - State measurements, not conclusions: report exact file:line evidence and command output; separate what was measured from what was inferred. Never report a doc/summary field as the underlying truth.
 
 ## Project agents (`.opencode/agents/`)

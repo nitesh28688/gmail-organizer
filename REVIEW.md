@@ -1,5 +1,7 @@
 # Linear Mail — full project review (2026-11-30)
 
+> **SUPERSEDED IN PART — 2026-12-01.** Current operational truth: `REVIEW.md` §4G/§4E/§4F and `README.md` "Deployment": **Linear Mail is self-hosted on Ashburn, not Vercel; Vercel Git disconnected; DNS moved; `DATABASE_URL` -> `pg-mirror` `linear_mail`; deploys via Linear Cloud service path; fail-closed Postgres RLS; no old data migrated.** Statements below about Vercel hosting, `prisma db push`, a Prisma-Postgres production DB, or Vercel deployment protection are point-in-time history, not current state.
+
 Point-in-time review of `gmail-organizer-web` at commit `3356e78` plus the uncommitted agent/docs setup. Method: four parallel read-only agents (mail path, security, UI/design, Next.js 16/build), plus direct measurement of the local environment. No secrets were read or printed. Findings are grouped by severity; "measured" means a command was run or a file was read at the cited line.
 
 The authoritative mail decision document is `C:\Users\mulch\Downloads\Projects\GMAIL-SEND-AS-2027-MIGRATION-PLAN.md`. This review is evidence for the revamp, not a second source of mail policy.
@@ -253,12 +255,13 @@ Required before embedding: (1) finish the UX/correctness work below, (2) choose 
 - `linear-cloud` registered `linear-mail` on the service deploy path (`SERVICE_DEPLOYABLE` + `services.conf`); 284 tests pass; pushed as `5c50ee1`.
 - Box crontab entry added for the daily `/api/cron` call with the box-only `CRON_SECRET` (value never printed).
 
+**Resolved since (measured 2026-12-01):** Google OAuth sign-in now works — correct **web** OAuth client in `quantum-talent-498109-q8`, redirect `https://mail.linearventures.in/api/auth/callback/google`, **new client secret added**; verified signed in, inbox + send + no console errors. **Vercel Git integration disconnected**; DNS moved off Vercel. **Off Vercel for hosting + deploy + DNS; Vercel project still exists but is inert.**
 **Blockers / not done (measured):**
-1. **Google OAuth redirect_uri_mismatch on sign-in.** The `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` values available locally are from the secrets file, but neither has `https://mail.linearventures.in/api/auth/callback/google` registered; Vercel's real values are write-only and could not be extracted. GCP console in the paired browser has no access to project `quantum-talent-498109-q8`. Owner must supply the correct client pair or grant GCP access so the redirect URI can be registered. Until then the app serves the login portal but cannot complete sign-in.
-2. **Vercel Git integration not yet paused.** Vercel may still deploy the same pushes; owner action or CLI/API change needed to disconnect/pause it.
-3. **Embed UI + Console side not implemented.** The tenant-isolation backend, RLS, embed token, origin allowlist and handshake endpoint are in place, but `?embed=1` layout/postMessage and the Console iframe page are not built. The three open owner decisions (pilot tenant, impersonation policy, panel location) still gate that work.
-4. **Pub/Sub topic name absent from the box env** — new-mail detection relies on the `/api/gmail/ping` history path until the topic is wired.
-5. A Cloudflare token value appeared in one tool output earlier in this session while locating DNS credentials; it should be rotated by the owner. No value is reproduced here.
+1. **Embed UI + Console side not implemented.** Tenant-isolation backend, RLS, embed token, origin allowlist and handshake endpoint are in place, but `?embed=1` layout/postMessage and the Console iframe page are not built. Three open owner decisions (pilot tenant, impersonation policy, panel location) gate it.
+2. **Linear Cloud end-to-end not verified.** Registered `linear-mail` (services.conf + SERVICE_DEPLOYABLE + Cloud DB project/source/repo); agent live, but no `auto:deploy` was produced for this repo in testing. **GitHub App must include `nitesh28688/gmail-organizer`.** Manual rebuild used. Verify push→Cloud→build→deploy→receipt.
+3. **Pub/Sub topic name absent from the box env** (was "4" above) — new-mail detection relies on `/api/gmail/ping` history until `PUBSUB_TOPIC_NAME` is set and the push subscription repointed.
+4. **Fresh self-host DB empty; no old data migrated** (owner said not needed; SMTP Sent had only test messages). Box `SMTP_CREDENTIAL_KEY` is newly generated; any future `SmtpCredential` migration needs the original key. Old Google client secret still enabled; app verification/CASA pending.
+5. Hygiene: rotate any secrets that ever appeared in tool output earlier; disconnect/delete Vercel project if desired. No value is reproduced here.
 
 ---
 
