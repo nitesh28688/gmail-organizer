@@ -193,8 +193,8 @@ function HtmlMessage({ html, messageId, readable = true, attachments = [] }) {
       ref={frameRef}
       title={`Message ${messageId || "body"}`}
       sandbox="allow-same-origin"
-      referrerPolicy="no-referrer"
-      srcDoc={`<!DOCTYPE html><html><head><meta name="referrer" content="no-referrer"><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; padding: 16px 20px; margin: 0; word-wrap: break-word; } a { text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${safeHtml}</body></html>`}
+      referrerPolicy="strict-origin-when-cross-origin"
+      srcDoc={`<!DOCTYPE html><html><head><meta name="referrer" content="strict-origin-when-cross-origin"><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; padding: 16px 20px; margin: 0; word-wrap: break-word; } a { text-decoration: none; } a:hover { text-decoration: underline; } img { max-width: 100%; height: auto; border-radius: 4px; } table, div, td { color: inherit; }</style></head><body>${safeHtml}</body></html>`}
       style={{ width: "100%", height: `${MESSAGE_FRAME_MIN_HEIGHT}px`, minHeight: `${MESSAGE_FRAME_MIN_HEIGHT}px`, border: "none", background: "transparent", display: "block" }}
     />
   );
