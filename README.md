@@ -37,6 +37,8 @@ Owners can manage sign-in access in Settings → Sign-in access (`/api/admin/all
 The global `AllowedEmail` table is system-only (`lm_system`); `ALLOWED_EMAILS` /
 `ALLOWED_EMAIL_DOMAINS` remain env bootstrap fallbacks and require a container
 restart to change. DB entries take effect on the next sign-in with no restart.
+**Authoritative allowlist doc:** `docs/sign-in-allowlist.md`. `gmail.modify`
+cannot permanently delete; no `Delete forever` is offered.
 
 ## From identities and SMTP
 

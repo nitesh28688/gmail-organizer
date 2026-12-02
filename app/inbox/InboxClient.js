@@ -1342,28 +1342,6 @@ export default function InboxPage() {
     }
   };
 
-  const handlePermanentDelete = async (targets = selectedEmails) => {
-    const list = Array.isArray(targets) ? targets : [];
-    if (!list.length) return;
-    setIsDeleting(true);
-    try {
-      const res = await fetch("/api/gmail/delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: messagesFor(emails, list) }),
-      });
-      if (!res.ok) throw new Error("Delete failed");
-      showToast(`${list.length} ${list.length === 1 ? "message" : "messages"} permanently deleted`);
-      if (list.some((item) => item.id === activeEmail?.id)) closeReader();
-      setSelectedEmails([]);
-      afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
-    } catch {
-      showToast("Error deleting messages");
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
   const handleArchiveSelected = async () => {
     if (!selectedEmails.length) return;
     setIsDeleting(true);
@@ -2101,9 +2079,6 @@ export default function InboxPage() {
                     <button type="button" className="lm-bulk-btn" aria-label="Restore selected messages" title="Restore" onClick={() => handleRestoreSelected()} disabled={isDeleting}>
                       <Inbox size={15} />
                     </button>
-                    <button type="button" className="lm-bulk-btn lm-bulk-btn--danger" aria-label="Delete selected messages forever" title="Delete forever" onClick={() => handlePermanentDelete()} disabled={isDeleting}>
-                      <Trash2 size={14} /><span>Delete forever</span>
-                    </button>
                   </>
                 ) : (
                   <>
@@ -2273,7 +2248,6 @@ export default function InboxPage() {
                           {isTrashSpace ? (
                             <>
                               <button type="button" aria-label="Restore from Trash" title="Restore" onClick={() => handleRestoreSelected([email])}><Inbox size={14} /></button>
-                              <button type="button" aria-label="Delete forever" title="Delete forever" onClick={() => handlePermanentDelete([email])}><Trash2 size={14} /></button>
                             </>
                           ) : (
                             <>
