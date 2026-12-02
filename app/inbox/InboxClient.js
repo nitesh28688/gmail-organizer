@@ -89,13 +89,28 @@ function findSpaceQuery(spaces, name) {
 // large blank block above the body.
 const MESSAGE_FRAME_MIN_HEIGHT = 120;
 
-function HtmlMessage({ html, messageId, readable = true }) {
+const TRANSPARENT_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const SAFE_INLINE_MIME = /^image\/(png|jpeg|gif|webp|bmp)$/i;
+
+function inlineDataUrl(attachment) {
+  if (!attachment?.data || !SAFE_INLINE_MIME.test(attachment.mimeType || "")) return TRANSPARENT_PIXEL;
+  const base64 = String(attachment.data).replace(/-/g, "+").replace(/_/g, "/");
+  return `data:${attachment.mimeType};base64,${base64}`;
+}
+
+function HtmlMessage({ html, messageId, readable = true, attachments = [] }) {
   const frameRef = useRef(null);
-  // Inline cid: images cannot resolve inside srcDoc and produce console errors.
-  const safeHtml = String(html || "").replace(
-    /(src|href|url\()\s*=\s*["']?cid:[^"'\s)]+/gi,
-    (_match, prefix) => `${prefix}="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`,
-  );
+  // Gmail inline images use cid: URLs that cannot resolve inside srcDoc.
+  // Replace them with the attachment's inline data URL when available.
+  const byCid = new Map();
+  for (const att of attachments) {
+    if (att.contentId) byCid.set(String(att.contentId).toLowerCase(), att);
+    if (att.filename) byCid.set(String(att.filename).toLowerCase(), att);
+  }
+  const safeHtml = String(html || "").replace(/cid:([^"'\s)>]+)/gi, (match, cid) => {
+    const att = byCid.get(String(cid).toLowerCase());
+    return att ? inlineDataUrl(att) : TRANSPARENT_PIXEL;
+  });
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -1306,17 +1321,18 @@ export default function InboxPage() {
     }
   };
 
-  const handleRestoreSelected = async () => {
-    if (!selectedEmails.length) return;
+  const handleRestoreSelected = async (targets = selectedEmails) => {
+    const list = Array.isArray(targets) ? targets : [];
+    if (!list.length) return;
     setIsDeleting(true);
     try {
       const res = await fetch("/api/gmail/untrash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
+        body: JSON.stringify({ messages: messagesFor(emails, list) }),
       });
       if (!res.ok) throw new Error("Restore failed");
-      showToast(`${selectedEmails.length} messages restored`);
+      showToast(`${list.length} ${list.length === 1 ? "message" : "messages"} restored`);
       setSelectedEmails([]);
       afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
     } catch {
@@ -1326,18 +1342,19 @@ export default function InboxPage() {
     }
   };
 
-  const handlePermanentDelete = async () => {
-    if (!selectedEmails.length) return;
+  const handlePermanentDelete = async (targets = selectedEmails) => {
+    const list = Array.isArray(targets) ? targets : [];
+    if (!list.length) return;
     setIsDeleting(true);
     try {
       const res = await fetch("/api/gmail/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
+        body: JSON.stringify({ messages: messagesFor(emails, list) }),
       });
       if (!res.ok) throw new Error("Delete failed");
-      showToast(`${selectedEmails.length} messages permanently deleted`);
-      if (selectedEmails.includes(activeEmail?.id)) closeReader();
+      showToast(`${list.length} ${list.length === 1 ? "message" : "messages"} permanently deleted`);
+      if (list.some((item) => item.id === activeEmail?.id)) closeReader();
       setSelectedEmails([]);
       afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
     } catch {
@@ -1715,9 +1732,22 @@ export default function InboxPage() {
         <button type="button" className="lm-icon-btn" aria-label="Mark as spam" title="Spam" onClick={() => handleSpamEmail(activeEmail)}>
           <ShieldAlert size={15} />
         </button>
-        <button type="button" className="lm-icon-btn" aria-label="Archive message" title="Archive (E)" onClick={() => handleArchiveEmail(activeEmail)}>
-          <Archive size={15} />
-        </button>
+        {isTrashSpace ? (
+          <button
+            type="button"
+            className="lm-icon-btn"
+            aria-label="Restore message from Trash"
+            title="Restore"
+            onClick={() => handleRestoreSelected([activeEmail])}
+            disabled={isDeleting}
+          >
+            <Inbox size={15} />
+          </button>
+        ) : (
+          <button type="button" className="lm-icon-btn" aria-label="Archive message" title="Archive (E)" onClick={() => handleArchiveEmail(activeEmail)}>
+            <Archive size={15} />
+          </button>
+        )}
         <button
           type="button"
           className="lm-icon-btn"
@@ -1788,7 +1818,7 @@ export default function InboxPage() {
           </div>
           <div className="lm-message-body">
             {msg.html ? (
-              <HtmlMessage html={msg.html} messageId={msg.id} readable={readableMail} />
+              <HtmlMessage html={msg.html} messageId={msg.id} readable={readableMail} attachments={msg.attachments || []} />
             ) : (
               <pre className="lm-plain-body">{msg.text}</pre>
             )}
@@ -1797,25 +1827,32 @@ export default function InboxPage() {
             <div style={{ padding: "16px", borderTop: "1px solid var(--glass-border)" }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
                 {msg.attachments.map((att, i) => {
-                  const url = `/api/gmail/attachment?messageId=${msg.id}&accountId=${msg.accountId}&id=${att.attachmentId}&filename=${encodeURIComponent(att.filename)}&mimeType=${encodeURIComponent(att.mimeType)}`;
+                  const url = att.attachmentId
+                    ? `/api/gmail/attachment?messageId=${msg.id}&accountId=${msg.accountId}&id=${att.attachmentId}&filename=${encodeURIComponent(att.filename)}&mimeType=${encodeURIComponent(att.mimeType)}`
+                    : null;
                   const isImage = att.mimeType?.startsWith("image/");
                   const isPdf = att.mimeType === "application/pdf";
+                  const inlineSrc = att.data && SAFE_INLINE_MIME.test(att.mimeType || "") ? inlineDataUrl(att) : null;
+                  const previewSrc = inlineSrc || (isImage ? url : null);
+                  const pillStyle = { display: "flex", alignItems: "center", gap: "8px", padding: "8px 14px", background: "var(--glass-bg)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", textDecoration: "none", color: "var(--text-primary)", fontSize: "0.88rem" };
+                  const pill = (
+                    <>
+                      {isImage ? <ImageIcon size={15} /> : isPdf ? <FileText size={15} /> : <Paperclip size={15} />}
+                      <span style={{ maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{att.filename}</span>
+                    </>
+                  );
                   return (
                     <div key={i} style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                      {isImage && (
-                        <a href={url} target="_blank" rel="noreferrer">
-                          <img src={url} alt={att.filename} style={{ maxWidth: "220px", maxHeight: "160px", objectFit: "cover", borderRadius: "8px", border: "1px solid var(--glass-border)", display: "block" }} />
+                      {previewSrc && (
+                        <a href={url || inlineSrc} target="_blank" rel="noreferrer">
+                          <img src={previewSrc} alt={att.filename} style={{ maxWidth: "220px", maxHeight: "160px", objectFit: "cover", borderRadius: "8px", border: "1px solid var(--glass-border)", display: "block" }} />
                         </a>
                       )}
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ display: "flex", alignItems: "center", gap: "8px", padding: "8px 14px", background: "var(--glass-bg)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", textDecoration: "none", color: "var(--text-primary)", fontSize: "0.88rem" }}
-                      >
-                        {isImage ? <ImageIcon size={15} /> : isPdf ? <FileText size={15} /> : <Paperclip size={15} />}
-                        <span style={{ maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{att.filename}</span>
-                      </a>
+                      {url ? (
+                        <a href={url} target="_blank" rel="noreferrer" style={pillStyle}>{pill}</a>
+                      ) : (
+                        <span style={pillStyle}>{pill}</span>
+                      )}
                     </div>
                   );
                 })}
@@ -2061,10 +2098,10 @@ export default function InboxPage() {
               <div className="lm-bulk-actions">
                 {isTrashSpace ? (
                   <>
-                    <button type="button" className="lm-bulk-btn" aria-label="Restore selected messages" title="Restore" onClick={handleRestoreSelected} disabled={isDeleting}>
-                      <Refresh size={15} />
+                    <button type="button" className="lm-bulk-btn" aria-label="Restore selected messages" title="Restore" onClick={() => handleRestoreSelected()} disabled={isDeleting}>
+                      <Inbox size={15} />
                     </button>
-                    <button type="button" className="lm-bulk-btn lm-bulk-btn--danger" aria-label="Delete selected messages forever" title="Delete forever" onClick={handlePermanentDelete} disabled={isDeleting}>
+                    <button type="button" className="lm-bulk-btn lm-bulk-btn--danger" aria-label="Delete selected messages forever" title="Delete forever" onClick={() => handlePermanentDelete()} disabled={isDeleting}>
                       <Trash2 size={14} /><span>Delete forever</span>
                     </button>
                   </>
@@ -2233,8 +2270,17 @@ export default function InboxPage() {
                           {relativeDate(email.date)}
                         </span>
                         <div className="lm-row-actions" onClick={(e) => e.stopPropagation()}>
-                          <button type="button" aria-label="Archive" title="Archive (E)" onClick={() => handleArchiveEmail(email)}><Archive size={14} /></button>
-                          <button type="button" aria-label="Move to Trash" title="Trash" onClick={() => handleQuickTrash(email)}><Trash2 size={14} /></button>
+                          {isTrashSpace ? (
+                            <>
+                              <button type="button" aria-label="Restore from Trash" title="Restore" onClick={() => handleRestoreSelected([email])}><Inbox size={14} /></button>
+                              <button type="button" aria-label="Delete forever" title="Delete forever" onClick={() => handlePermanentDelete([email])}><Trash2 size={14} /></button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" aria-label="Archive" title="Archive (E)" onClick={() => handleArchiveEmail(email)}><Archive size={14} /></button>
+                              <button type="button" aria-label="Move to Trash" title="Trash" onClick={() => handleQuickTrash(email)}><Trash2 size={14} /></button>
+                            </>
+                          )}
                           <button type="button" aria-label="Mark as unread" title="Mark unread" onClick={() => handleMarkUnreadSingle(email)}><MailOpen size={14} /></button>
                           <button type="button" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
                         </div>

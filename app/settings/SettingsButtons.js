@@ -590,7 +590,7 @@ export default function SettingsButtons() {
     { id: "labels", label: "Labels & tags", icon: Tag },
     { id: "audit", label: "Run Audit", icon: Play },
     { id: "signature", label: "Signature", icon: Mail },
-    { id: "identities", label: "From identities & SMTP", icon: UserPlus },
+    { id: "identities", label: "Identities & SMTP", icon: UserPlus },
     { id: "access", label: "Sign-in access", icon: ShieldAlert },
     { id: "preferences", label: "Preferences", icon: SlidersHorizontal },
   ];
