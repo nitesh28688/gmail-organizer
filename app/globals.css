@@ -184,6 +184,29 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   pointer-events: auto;
 }
 
+/* Touch devices have no hover: keep row actions visible and reachable; the
+   bulk bar remains the reliable multi-select path on phones. */
+@media (hover: none), (max-width: 768px) {
+  .lm-row-actions {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    position: static;
+    transform: none;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .lm-row-actions button {
+    width: 32px;
+    height: 32px;
+  }
+  .email-row:hover .lm-row-date,
+  .email-row:focus-within .lm-row-date,
+  .email-row[data-actions-open="true"] .lm-row-date {
+    visibility: visible;
+  }
+}
+
 /* One line only: snippet takes the remaining space, a single capped label chip
    (plus a count) sits at the right. Nothing wraps to a second row. */
 .lm-row-snippet-line {

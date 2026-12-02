@@ -1247,11 +1247,11 @@ export default function InboxPage() {
         body: JSON.stringify({ messages: [{ id: email.id, accountId: email.accountId }] }),
       });
       if (!res.ok) throw new Error("Delete failed");
-      showToast("Thread deleted");
+      showToast("Moved to Trash");
       closeReader();
       afterMailMutation({ refreshList: true });
     } catch {
-      showToast("Error deleting thread");
+      showToast("Error moving to Trash");
     }
   }
 
@@ -1300,22 +1300,29 @@ export default function InboxPage() {
     }
   };
 
-  const handleDeleteSelected = async () => {
-    if (!selectedEmails.length) return;
+  const handleDeleteSelected = async (event) => {
+    event?.stopPropagation?.();
+    const selectedIds = [...selectedEmails];
+    if (!selectedIds.length) return;
+    const messages = messagesFor(emails, selectedIds);
+    if (!messages.length) {
+      showToast("Selected messages could not be found. Refresh and reselect.");
+      return;
+    }
     setIsDeleting(true);
     try {
       const res = await fetch("/api/gmail/trash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: messagesFor(emails, selectedEmails) }),
+        body: JSON.stringify({ messages }),
       });
-      if (!res.ok) throw new Error("Delete failed");
-      showToast(`${selectedEmails.length} messages moved to Trash`);
-      if (selectedEmails.includes(activeEmail?.id)) closeReader();
+      if (!res.ok) throw new Error("Trash failed");
+      showToast(`${messages.length} ${messages.length === 1 ? "message" : "messages"} moved to Trash`);
+      if (selectedIds.includes(activeEmail?.id)) closeReader();
       setSelectedEmails([]);
       afterMailMutation({ refreshList: true, preserveActive: !!activeEmailRef.current });
     } catch {
-      showToast("Error deleting messages");
+      showToast("Error moving selected messages to Trash");
     } finally {
       setIsDeleting(false);
     }
@@ -1741,10 +1748,10 @@ export default function InboxPage() {
           type="button"
           className="lm-reader-delete"
           aria-label="Move message to Trash"
-          title="Delete"
+          title="Trash"
           onClick={() => handleDeleteEmail(activeEmail)}
         >
-          <Trash2 size={14} /> Delete
+          <Trash2 size={14} /> Trash
         </button>
       </div>
 
@@ -2185,10 +2192,10 @@ export default function InboxPage() {
                     aria-selected={isSelected}
                     aria-label={`${email.isUnread ? "Unread, " : ""}${displayParticipant}, ${email.subject}`}
                     data-row-index={index}
-                    data-actions-open={touchRevealed ? "true" : undefined}
+                    data-actions-open={(touchRevealed || isSelected) ? "true" : undefined}
                     onClick={() => {
-                      // A single click always opens the message. Quick actions
-                      // stay hidden until hover/focus (CSS), so no tap is lost.
+                      // Quick actions don't rely on hover; on touch they stay
+                      // visible or are revealed for selected rows.
                       setTouchRevealedId(null);
                       handleEmailClick(email, index);
                     }}
