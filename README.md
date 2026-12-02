@@ -29,7 +29,9 @@ Optional hardening: `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` (sign-in
 allowlist), `OWNER_EMAILS` (SMTP credential writes; owner list), `GMAIL_SENDAS_SCOPES=false`
 to drop send-as OAuth scopes, and `SMTP_CREDENTIAL_KEY` (base64 32-byte AES key)
 to enable third-party SMTP aliases. Secrets are referenced by location only —
-never printed or committed.
+never printed or committed. Re-consenting updates the stored Google scope and
+tokens on every sign-in; disconnect clears tokens without deleting the `Account`
+row (no `OAuthAccountNotLinked` lockout or alias/SMTP cascade).
 
 ## From identities and SMTP
 

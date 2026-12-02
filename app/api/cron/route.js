@@ -68,9 +68,19 @@ export async function GET(request) {
       const accountsToWatch = await systemPrisma.account.findMany({
         where: {
           provider: "google",
-          OR: [
-            { gmailWatchExpiry: null },
-            { gmailWatchExpiry: { lt: tomorrow } },
+          AND: [
+            {
+              OR: [
+                { access_token: { not: null } },
+                { refresh_token: { not: null } },
+              ],
+            },
+            {
+              OR: [
+                { gmailWatchExpiry: null },
+                { gmailWatchExpiry: { lt: tomorrow } },
+              ],
+            },
           ],
         },
         take: 10,

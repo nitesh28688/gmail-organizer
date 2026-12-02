@@ -2,6 +2,7 @@ import NextAuth from "next-auth"
 import GoogleProvider from "next-auth/providers/google"
 import { PrismaAdapter } from "@auth/prisma-adapter"
 import { randomUUID } from "node:crypto"
+import { googleAccountUpdateData } from "../../../../lib/auth-account.js"
 import { DEFAULT_TENANT_CLIENT_ID, systemPrisma as prisma } from "../../../../lib/tenant"
 
 function publicUrl() {
@@ -122,18 +123,20 @@ export const authOptions = {
     error: '/auth/error',
   },
   events: {
-    // Persist the Google identity at sign-in so /api/gmail/accounts never has
-    // to spend Gmail API quota on getProfile just to show an account name.
-    async signIn({ account, profile }) {
-      if (account?.provider === "google" && profile?.email) {
-        try {
-          await prisma.account.updateMany({
-            where: { provider: "google", providerAccountId: account.providerAccountId },
-            data: { gmailAddress: String(profile.email).toLowerCase() },
-          });
-        } catch (error) {
-          console.error("Failed to cache Gmail address:", error?.message || "unknown error");
-        }
+    // next-auth only calls linkAccount on the first sign-in. Persist the fresh
+    // Google grant (especially gmail.modify) and token set on EVERY sign-in so
+    // re-consenting after an earlier partial grant actually updates the DB.
+    async signIn({ account, profile, user }) {
+      const data = googleAccountUpdateData(account, profile, user);
+      if (!data) return;
+      try {
+        await prisma.account.updateMany({
+          where: { provider: "google", providerAccountId: account.providerAccountId },
+          data,
+        });
+      } catch (error) {
+        // Never log token/scope values; only the error message.
+        console.error("Failed to persist Google account grant:", error?.message || "unknown error");
       }
     },
   },
