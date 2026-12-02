@@ -142,13 +142,25 @@ export const authOptions = {
   },
   callbacks: {
     async signIn({ user }) {
-      const email = user?.email?.toLowerCase();
+      const email = String(user?.email || "").trim().toLowerCase();
       if (!email) return false;
       // With no allowlist configured, sign-in remains open (backwards
-      // compatible). Set ALLOWED_EMAILS / ALLOWED_EMAIL_DOMAINS to restrict.
+      // compatible). Env values are bootstrap; owner-managed DB entries are
+      // checked afterwards so adding a user needs no env edit or restart.
       if (allowedEmails.length === 0 && allowedDomains.length === 0) return true;
-      return allowedEmails.includes(email) ||
-        allowedDomains.some((domain) => email.endsWith(`@${domain}`));
+      if (allowedEmails.includes(email)) return true;
+      if (allowedDomains.some((domain) => email.endsWith(`@${domain}`))) return true;
+      try {
+        const allowed = await prisma.allowedEmail.findUnique({
+          where: { email },
+          select: { active: true },
+        });
+        return !!allowed?.active;
+      } catch (error) {
+        // Fail closed; never print identity or token data.
+        console.error("Allowlist lookup failed:", error?.message || "unknown error");
+        return false;
+      }
     },
     async session({ session, user }) {
       if (session.user && user) {

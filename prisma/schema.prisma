@@ -32,6 +32,18 @@ model Tenant {
   scheduledTasks   ScheduledTask[]
 }
 
+/// Global, owner-managed sign-in allowlist. System-only: read by the NextAuth
+/// sign-in callback via systemPrisma, never by tenant-scoped app queries.
+model AllowedEmail {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  createdBy String?
+
+  @@index([active])
+}
+
 model Account {
   id                String  @id @default(cuid())
   tenantId          String  @default("tenant_default")

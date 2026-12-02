@@ -57,6 +57,10 @@ test("tenantPrisma blocks system-only models and raw dollar methods", async () =
     /System-only model access denied/,
   );
   assert.throws(
+    () => tenantMod.tenantPrisma.allowedEmail.findMany(),
+    /System-only model access denied/,
+  );
+  assert.throws(
     () => tenantMod.tenantPrisma.$queryRaw`SELECT 1`,
     /Direct \$queryRaw calls are not allowed/,
   );

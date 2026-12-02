@@ -1,17 +1,7 @@
 import { isReadOnlyError, tenantPrisma as prisma, withTenantSession } from "../../../../lib/tenant.js";
 import { encryptSecret, hasSmtpCredentialKey } from "../../../../lib/smtp-crypto.js";
+import { isOwnerEmail as isOwner } from "../../../../lib/owner.js";
 import { NextResponse } from "next/server";
-
-const ownerEmails = (process.env.OWNER_EMAILS || process.env.ALLOWED_EMAILS || "")
-  .split(",")
-  .map((value) => value.trim().toLowerCase())
-  .filter(Boolean);
-
-function isOwner(email) {
-  if (!email) return false;
-  if (ownerEmails.length === 0) return true; // single-user default; set OWNER_EMAILS in multi-user deploys
-  return ownerEmails.includes(email.toLowerCase());
-}
 
 function publicCredential(credential) {
   return {

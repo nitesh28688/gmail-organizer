@@ -34,6 +34,7 @@ import {
   UserPlus,
   Building2,
 } from "../../components/Icons.js";
+import AllowedEmailsPanel from "./AllowedEmailsPanel";
 
 const PRESETS = [
   {
@@ -590,6 +591,7 @@ export default function SettingsButtons() {
     { id: "audit", label: "Run Audit", icon: Play },
     { id: "signature", label: "Signature", icon: Mail },
     { id: "identities", label: "From identities & SMTP", icon: UserPlus },
+    { id: "access", label: "Sign-in access", icon: ShieldAlert },
     { id: "preferences", label: "Preferences", icon: SlidersHorizontal },
   ];
 
@@ -1132,6 +1134,9 @@ export default function SettingsButtons() {
         )}
       </section>
       )}
+
+      {/* ── Sign-in access (owner only) ── */}
+      {activeTab === "access" && <AllowedEmailsPanel />}
 
       {/* ── Preferences ── */}
       {activeTab === "preferences" && (
