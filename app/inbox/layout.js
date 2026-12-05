@@ -40,7 +40,7 @@ export default async function InboxLayout({ children }) {
   }
 
   return (
-    <div className="h-screen flex" style={{ display: 'flex', width: '100vw', height: '100vh', overflow: 'hidden' }}>
+    <div className="h-screen flex" style={{ display: 'flex', width: '100vw', height: '100dvh', overflow: 'hidden' }}>
       <Suspense fallback={<SidebarFallback />}>
         <SidebarClient userEmail={session.user.email} />
       </Suspense>

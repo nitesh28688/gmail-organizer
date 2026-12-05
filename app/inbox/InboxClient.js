@@ -2338,9 +2338,10 @@ export default function InboxPage({ openConnectPopup } = {}) {
                       <Star size={15} filled={!!email.isStarred} />
                     </button>
 
-                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
-                      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px", position: "relative" }}>
+                    <div className="lm-row-middle" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
+                      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px" }}>
                         <span style={{
+                          flex: "1 1 auto", minWidth: 0,
                           fontSize: "0.87rem", lineHeight: 1.35,
                           fontWeight: email.isUnread || isActive ? 700 : 500,
                           color: "var(--text-primary)",
@@ -2363,7 +2364,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
                             </>
                           )}
                           <button type="button" aria-label="Mark as unread" title="Mark unread" onClick={() => handleMarkUnreadSingle(email)}><MailOpen size={14} /></button>
-                          <button type="button" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
+                          <button type="button" className="lm-row-action-star" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
                         </div>
                       </div>
                       <div style={{

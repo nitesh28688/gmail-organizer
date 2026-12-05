@@ -11,7 +11,7 @@ body {
   font-family: var(--font-sans);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 h1, h2, h3, h4, .space-link { font-family: var(--font-display); }
@@ -113,7 +113,7 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
 .space-link:hover { background-color: var(--surface-hover) !important; }
 
 /* ── Layout utilities ── */
-.h-screen { min-height: 100vh; }
+.h-screen { min-height: 100dvh; }
 .flex-center { display: flex; align-items: center; justify-content: center; }
 
 /* Explicit desktop width; the mobile drawer keeps the same width inside the media query. */
@@ -135,16 +135,21 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   transition: background var(--motion-fast);
 }
 
-/* Quick actions are out of sight until the row is hovered, keyboard-focused,
-   or explicitly revealed by a tap on a touch-only device. The date keeps its
-   slot so a reveal never reflows the 72px row. Hidden with visibility/opacity
-   rather than a blanket `@media (hover: none)` rule, which made every row on
-   touch-capable laptops show four buttons at once. */
-.lm-row-date { visibility: visible; }
+/* Quick actions reveal at the row's right edge, over space RESERVED for them.
+   The cluster is absolutely positioned against the ROW, and the text column
+   (.lm-row-middle) reserves the cluster's full width via padding-right
+   whenever the cluster shows (hover / focus-within / tap-revealed / selected),
+   so participant, subject and snippet all truncate BEFORE the cluster and it
+   can never paint over text (owner report 2026-12-05: icons sat on top of the
+   title/snippet). Desktop cluster max width = 4×24px buttons + 3×2px gaps +
+   4px padding + 2px border = 108px; the 116px reserve leaves an 8px gap. The
+   date keeps its slot left of the reserved area (no visibility swap → the
+   reveal never reflows the 72px row height, only text truncation). */
+.lm-row-middle { transition: padding-right var(--motion-fast) var(--ease-standard); }
 .lm-row-actions {
   display: flex;
   position: absolute;
-  right: 0;
+  right: 8px;
   top: 50%;
   transform: translateY(-50%);
   align-items: center;
@@ -156,7 +161,7 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-standard);
+  transition: opacity var(--motion-fast) var(--ease-standard), visibility var(--motion-fast);
 }
 .lm-row-actions button {
   display: inline-flex;
@@ -172,9 +177,9 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   cursor: pointer;
 }
 .lm-row-actions button:hover { background: var(--surface-hover); color: var(--text-primary); }
-.email-row:hover .lm-row-date,
-.email-row:focus-within .lm-row-date,
-.email-row[data-actions-open="true"] .lm-row-date { visibility: hidden; }
+.email-row:hover .lm-row-middle,
+.email-row:focus-within .lm-row-middle,
+.email-row[data-actions-open="true"] .lm-row-middle { padding-right: 116px; }
 .email-row:hover .lm-row-actions,
 .email-row:focus-within .lm-row-actions,
 .email-row[data-actions-open="true"] .lm-row-actions,
@@ -185,26 +190,25 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
 }
 
 /* Touch devices have no hover: keep row actions visible and reachable; the
-   bulk bar remains the reliable multi-select path on phones. */
+   bulk bar remains the reliable multi-select path on phones. The row already
+   has an always-visible star button at its left edge, so the cluster's
+   duplicate star is dropped here to give subject/snippet room on a phone.
+   Reserve = 3×30px buttons + 2×2px gaps + 4px padding + 2px border = 100px
+   cluster, 106px reserve (same reserved-space rule as desktop, applied
+   permanently). The cluster stays anchored to the row so its height can
+   never grow the fixed 72px row. */
 @media (hover: none), (max-width: 768px) {
   .lm-row-actions {
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
-    position: static;
-    transform: none;
-    margin-left: auto;
-    flex-shrink: 0;
   }
   .lm-row-actions button {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
   }
-  .email-row:hover .lm-row-date,
-  .email-row:focus-within .lm-row-date,
-  .email-row[data-actions-open="true"] .lm-row-date {
-    visibility: visible;
-  }
+  .lm-row-actions .lm-row-action-star { display: none; }
+  .email-row .lm-row-middle { padding-right: 106px; }
 }
 
 /* One line only: snippet takes the remaining space, a single capped label chip
@@ -531,12 +535,15 @@ body.light-mode .logo-invert { filter: invert(1) brightness(0.4); }
 @media (max-width: 768px) {
   .mobile-hidden { display: none !important; }
   .desktop-only  { display: none !important; }
-  .mobile-list-pane { width: 100vw !important; border-right: none !important; }
+  /* flex-basis must be overridden too: the inline `flex: 0 0 var(--list-pane-width)`
+     on the pane sets flex-basis 450px, which beats width — measured 450px wide
+     in a 390px viewport (right edge, incl. row actions, clipped off-screen). */
+  .mobile-list-pane { width: 100% !important; flex: 1 1 100% !important; max-width: 100%; border-right: none !important; }
   .mobile-full-pane {
     position: fixed !important;
     inset: 0;
-    width: 100vw !important;
-    height: 100vh !important;
+    width: 100% !important;
+    height: 100dvh !important;
     z-index: var(--z-drawer);
     background: var(--bg-surface) !important;
     border: none !important;
@@ -545,7 +552,7 @@ body.light-mode .logo-invert { filter: invert(1) brightness(0.4); }
   .mobile-drawer {
     position: fixed;
     top: 0; left: 0;
-    height: 100%;
+    height: 100dvh;
     z-index: var(--z-drawer);
     transform: translateX(-100%);
     transition: transform 0.28s var(--ease-standard);
@@ -555,14 +562,27 @@ body.light-mode .logo-invert { filter: invert(1) brightness(0.4); }
     will-change: transform;
   }
   .mobile-drawer.open { transform: translateX(0); }
+  /* The overlay MUST stack under the drawer: at --z-overlay (300) over
+     --z-drawer (200) it intercepted every tap meant for the drawer itself
+     (measured: elementFromPoint on the open drawer returned the overlay;
+     space links were untappable on phones). */
   .mobile-overlay {
     position: fixed; inset: 0;
     background: rgba(0, 0, 0, 0.45);
-    z-index: var(--z-overlay);
+    z-index: calc(var(--z-drawer) - 1);
     opacity: 0; pointer-events: none;
     transition: opacity 0.28s ease;
   }
   .mobile-overlay.open { opacity: 1; pointer-events: auto; }
+  /* Compose becomes a full-screen sheet on phones (also overriding any stored
+     desktop drag geometry inline styles). 100dvh + the resizes-content
+     viewport meta keeps the footer (Send/Discard) above the keyboard. */
+  .lm-compose-modal {
+    left: 0 !important; right: 0 !important; top: 0 !important; bottom: 0 !important;
+    margin: 0 !important; width: 100% !important; height: 100dvh !important; min-height: 0 !important;
+    border-radius: 0; border-left: none; border-right: none;
+  }
+  .lm-compose-inline { padding: 16px 8px !important; }
   .mobile-only { display: flex !important; }
   .thread-action-btn {
     min-height: 44px !important;
@@ -571,6 +591,13 @@ body.light-mode .logo-invert { filter: invert(1) brightness(0.4); }
   }
 }
 @media (min-width: 769px) { .mobile-only { display: none !important; } }
+
+/* ── Embed shell ([data-embed] on the EmbedClient root) ──────────────
+   Inside the Console iframe the iframe viewport IS the panel: drawer and
+   reader fill the panel height exactly (dvh of the frame), never a taller
+   host-window height. Scoped so standalone rules above stay untouched. */
+[data-embed="1"] .mobile-full-pane { height: 100dvh; width: 100%; }
+[data-embed="1"] .mobile-drawer { height: 100dvh; }
 
 /* ── Motion: classy, quick, and respectful of reduced-motion ─────────────── */
 @keyframes lmRise {

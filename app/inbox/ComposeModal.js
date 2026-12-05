@@ -370,7 +370,7 @@ export default function ComposeModal({
       aria-modal="true"
       aria-labelledby="compose-title"
       aria-describedby="compose-desc"
-      className="pop-in"
+      className={isInline ? "lm-compose lm-compose-inline pop-in" : "lm-compose lm-compose-modal pop-in"}
       style={isInline ? {
         width: "100%", height: "100%", display: "flex", flexDirection: "column",
         background: "transparent", padding: "32px"

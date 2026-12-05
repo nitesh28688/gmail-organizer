@@ -8,6 +8,9 @@ const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit", display: 
 
 export const viewport = {
   themeColor: "#080808",
+  // Layout viewport shrinks with the on-screen keyboard (Chrome Android), so
+  // 100dvh surfaces (compose sheet, reader) keep their footers reachable.
+  interactiveWidget: "resizes-content",
 };
 
 export const metadata = {
