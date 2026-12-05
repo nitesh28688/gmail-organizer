@@ -10,7 +10,7 @@ import {
   Archive, Trash2, MailOpen, Star, Refresh, SlidersHorizontal, Keyboard, Menu,
   Inbox, Check, CheckCheck, ChevronLeft, Maximize2, Minimize2, Paperclip,
   Reply, Forward, AlertTriangle, ShieldAlert, Important, Clock, Folder,
-  ClipboardList, Image as ImageIcon, FileText, Tag, Mail, Eye, EyeOff,
+  ClipboardList, Image as ImageIcon, FileText, Tag, Mail, Eye, EyeOff, X,
 } from "../../components/Icons.js";
 
 /* ---------------------------------------------------------------- constants */
@@ -22,9 +22,11 @@ const MAX_RETRY_DELAY_MS = 15_000;
 const LABEL_CHIP_LIMIT = 2;
 // Fixed row height — must match --lm-row-height in app/tokens.css + the
 // .email-row height in globals.css exactly (virtual-list spacer math).
-// 104px = row padding (12) + participant/subject/snippet lines + the
-// in-flow quick-action mini-row below the snippet (owner 2026-12-05).
-const ROW_HEIGHT = 104;
+// 124px = row padding (12) + participant line + TWO-line subject (~37) +
+// snippet line + the in-flow label/action mini-row below the snippet
+// (owner 2026-12-05 round 2: subjects may wrap to 2 lines instead of
+// truncating; density trade-off ~4.2 rows per 520px viewport vs ~5.0).
+const ROW_HEIGHT = 124;
 const OVERSCAN = 6;
 
 // key -> { at, emails }. Bounded and expiring: a stale list must never survive
@@ -75,6 +77,15 @@ function relativeDate(value) {
 // Spaces are the authoritative query source. Look through top-level spaces and
 // their subSpaces so domain children (accounts@nanoliss.in, Organizer/* labels)
 // use their own query instead of the Organizer/* fallback.
+/** True when a search string carries Gmail operators (from:, has:, ...).
+ *  Operator queries go to Gmail RAW (unquoted) and skip the client-side
+ *  fuzzy re-filter, whose token-AND over subject/from/preview would literal-
+ *  match "from:a@b" and drop every server result. */
+const SEARCH_OPERATOR_RE = /(^|\s)(from|to|subject|has|is|in|label|before|after|newer|older|filename|larger|smaller):/i;
+function queryHasOperators(query) {
+  return SEARCH_OPERATOR_RE.test(String(query || ""));
+}
+
 function findSpaceQuery(spaces, name) {
   if (!Array.isArray(spaces) || !name) return null;
   for (const s of spaces) {
@@ -285,6 +296,9 @@ export default function InboxPage({ openConnectPopup } = {}) {
   const [loadingSubscriptions, setLoadingSubscriptions] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const showShortcutsRef = useRef(false);
+  // Scheduled space: pending SEND_LATER / SNOOZE tasks (GET /api/gmail/schedule).
+  const [scheduledTasks, setScheduledTasks] = useState([]);
   const touchStartX = useRef(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const focusedIndexRef = useRef(-1);
@@ -443,8 +457,10 @@ export default function InboxPage({ openConnectPopup } = {}) {
     }
     let q = baseQuery;
     if (searchQuery) {
-      const trimmed = searchQuery.trim();
-      q += trimmed.includes(" ") ? ` "${trimmed}"` : ` ${trimmed}`;
+      // Append RAW: Gmail ANDs bare terms (matching the client fuzzy filter)
+      // and interprets operators (from:, has:, ...) — the old quoting of any
+      // multi-word query turned operator searches into a literal phrase.
+      q += ` ${searchQuery.trim()}`;
     }
     if (filterTo) q += ` to:${filterTo}`;
     if (filterFrom) q += ` from:${filterFrom}`;
@@ -467,6 +483,28 @@ export default function InboxPage({ openConnectPopup } = {}) {
     if (accountsLoadedRef.current && (accountsRef.current || []).length === 0) {
       setLoadError(null);
       setLoading(false);
+      return;
+    }
+
+    // Scheduled space: pending send-later + snoozed tasks, not Gmail rows.
+    // (Checked before the cache path — this space is never Gmail-cached.)
+    if (space === "Scheduled") {
+      if (!silent) setLoading(true);
+      setEmails([]);
+      setSelectedEmails([]);
+      setNextPageToken(null);
+      try {
+        const res = await fetch(`/api/gmail/schedule?accountId=${encodeURIComponent(activeAccountId)}`);
+        if (!res.ok) throw new Error(`Scheduled request failed (${res.status})`);
+        const data = await res.json();
+        setScheduledTasks(Array.isArray(data.tasks) ? data.tasks : []);
+        setLoadError(null);
+      } catch {
+        setScheduledTasks([]);
+        setLoadError({ quota: false, message: "Couldn't load scheduled messages. Your other folders are unaffected." });
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
@@ -549,7 +587,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
         throw error;
       }
       let results = data.emails || [];
-      if (searchQuery && !isSmtpSent) results = filterByFuzzySearch(results, searchQuery);
+      if (searchQuery && !isSmtpSent && !queryHasOperators(searchQuery)) results = filterByFuzzySearch(results, searchQuery);
       setEmails(results);
       setNextPageToken(isSmtpSent ? null : data.nextPageToken || null);
       if (isBasicQuery) cacheSet(cacheKey, data.emails || []);
@@ -626,7 +664,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
       if (!res.ok) throw new Error(`Load more failed (${res.status})`);
       setEmails((prev) => {
         let newEmails = data.emails || [];
-        if (searchQuery) newEmails = filterByFuzzySearch(newEmails, searchQuery);
+        if (searchQuery && !queryHasOperators(searchQuery)) newEmails = filterByFuzzySearch(newEmails, searchQuery);
         const combined = [...prev, ...newEmails];
         combined.sort((a, b) => b.internalDate - a.internalDate);
         return combined;
@@ -735,6 +773,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
   useEffect(() => { accountsRef.current = accounts; }, [accounts]);
   useEffect(() => { composeOpenRef.current = composeOpen; }, [composeOpen]);
   useEffect(() => { focusedIndexRef.current = focusedIndex; }, [focusedIndex]);
+  useEffect(() => { showShortcutsRef.current = showShortcuts; }, [showShortcuts]);
 
   useEffect(() => {
     const el = listScrollRef.current;
@@ -946,10 +985,12 @@ export default function InboxPage({ openConnectPopup } = {}) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (composeOpenRef.current) return;
 
-      // Escape first, even from a field: full screen exits before a message closes.
-      if (e.key === "Escape" && (readerModeRef.current === "full" || activeEmailRef.current)) {
+      // Escape first, even from a field: shortcuts overlay, then full screen,
+      // then the open message.
+      if (e.key === "Escape" && (showShortcutsRef.current || readerModeRef.current === "full" || activeEmailRef.current)) {
         e.preventDefault();
-        if (readerModeRef.current === "full") setReaderMode("pane");
+        if (showShortcutsRef.current) setShowShortcuts(false);
+        else if (readerModeRef.current === "full") setReaderMode("pane");
         else closeReader();
         return;
       }
@@ -963,18 +1004,40 @@ export default function InboxPage({ openConnectPopup } = {}) {
       if (readerModeRef.current === "full") return;
 
       const fi = focusedIndexRef.current;
-      if (e.key === "j" && !activeEmailRef.current) {
+      const listTarget = activeEmailRef.current || (fi >= 0 ? emails[fi] : null);
+      if (e.key === "?") {
         e.preventDefault();
-        setFocusedIndex((i) => Math.min(i + 1, emails.length - 1));
-      } else if (e.key === "k" && !activeEmailRef.current) {
+        setShowShortcuts((v) => !v);
+      } else if (e.key === "/") {
         e.preventDefault();
-        setFocusedIndex((i) => Math.max(i - 1, 0));
+        const searchEl = document.getElementById("lm-search-input");
+        if (searchEl) { searchEl.focus(); searchEl.select?.(); }
+      } else if (e.key === "j" || e.key === "k") {
+        e.preventDefault();
+        const delta = e.key === "j" ? 1 : -1;
+        if (activeEmailRef.current && emails.length) {
+          // In the reader, j/k move to the next/previous message (Gmail).
+          const base = originIndexRef.current >= 0 ? originIndexRef.current : fi;
+          const next = Math.min(Math.max(base + delta, 0), emails.length - 1);
+          if (emails[next]) handleEmailClick(emails[next], next);
+        } else {
+          setFocusedIndex((i) => Math.min(Math.max(i + delta, 0), Math.max(emails.length - 1, 0)));
+        }
       } else if ((e.key === "Enter" || e.key === "o") && !activeEmailRef.current && fi >= 0 && emails[fi]) {
         e.preventDefault();
         handleEmailClick(emails[fi], fi);
-      } else if (e.key === "e") {
-        const target = activeEmailRef.current || (fi >= 0 ? emails[fi] : null);
-        if (target) handleArchiveEmail(target);
+      } else if (e.key === "x" && listTarget) {
+        e.preventDefault();
+        const id = listTarget.id;
+        setSelectedEmails((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
+      } else if (e.key === "e" && listTarget) {
+        handleArchiveEmail(listTarget);
+      } else if (e.key === "#" && listTarget) {
+        handleQuickTrash(listTarget);
+      } else if (e.key === "s" && listTarget) {
+        handleToggleStar(listTarget);
+      } else if (e.key === "u" && listTarget) {
+        handleMarkUnreadSingle(listTarget);
       } else if (e.key === "r" && activeEmailRef.current) {
         openReply(activeEmailRef.current);
       } else if (e.key === "c") {
@@ -1144,12 +1207,30 @@ export default function InboxPage({ openConnectPopup } = {}) {
       if (!archiveRes.ok) throw new Error("Snooze archive failed");
       showToast("Email snoozed");
       setSnoozeMenuOpen(false);
-      closeReader();
+      // From the reader toolbar the message leaves view; from a row action
+      // an unrelated open reader must stay put.
+      if (activeEmailRef.current?.id === email.id) closeReader();
       afterMailMutation({ refreshList: true });
     } catch (e) {
       showToast("Error snoozing email");
     }
   }
+
+  const cancelScheduledTask = async (task) => {
+    try {
+      const res = await fetch("/api/gmail/schedule", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: task.id }),
+      });
+      if (!res.ok) throw new Error("Cancel failed");
+      showToast(task.type === "SNOOZE" ? "Snooze cancelled" : "Scheduled send cancelled");
+      setScheduledTasks((prev) => prev.filter((t) => t.id !== task.id));
+      afterMailMutation();
+    } catch {
+      showToast("Couldn't cancel — it may have just sent. Refresh to check.");
+    }
+  };
 
   async function handleMove(labelId) {
     try {
@@ -1573,6 +1654,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
 
   /* -------------------------------------------------------------- render state */
 
+  const isScheduledSpace = space === "Scheduled";
   const isSentSpace = space === "Sent";
   const isDraftSpace = space === "Drafts";
   const isSmtpSentSpace = space === "SMTP Sent";
@@ -2012,6 +2094,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
               </button>
               <input
                 type="search"
+                id="lm-search-input"
                 aria-label={`Search in ${space}`}
                 placeholder={`Search in ${space}...`}
                 value={searchQuery}
@@ -2044,21 +2127,8 @@ export default function InboxPage({ openConnectPopup } = {}) {
                 <SlidersHorizontal size={16} />
               </button>
             </div>
-            {showShortcuts && (
-              <div className="pop-in" style={{ background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-lg)", padding: "16px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 24px", fontSize: "0.82rem" }}>
-                <div style={{ gridColumn: "1/-1", fontWeight: 600, color: "var(--text-primary)", marginBottom: "4px" }}>Keyboard shortcuts</div>
-                {[
-                  ["c", "Compose"], ["r", "Reply"], ["e", "Archive"], ["f", "Full-screen message"],
-                  ["j/k", "Next / previous"], ["Enter", "Open message"], ["Esc", "Close / exit full"],
-                  ["⌘/Ctrl+K", "Command palette"],
-                ].map(([key, label]) => (
-                  <div key={key} style={{ display: "flex", justifyContent: "space-between", gap: "16px" }}>
-                    <kbd style={{ background: "var(--surface-raised)", border: "1px solid var(--glass-border)", borderRadius: "4px", padding: "2px 7px", fontFamily: "monospace", color: "var(--text-primary)" }}>{key}</kbd>
-                    <span style={{ color: "var(--text-secondary)" }}>{label}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            {/* Shortcuts overlay (? key or the button in Filters) renders at
+                the root below — a centred dialog, not this inline panel. */}
             {showFilters && (
               <div className="pop-in" style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "12px", background: "var(--bg-surface)", borderRadius: "var(--radius-lg)", border: "1px solid var(--glass-border)" }}>
                 {[
@@ -2078,13 +2148,32 @@ export default function InboxPage({ openConnectPopup } = {}) {
                   <input type="checkbox" checked={filterUnread} onChange={(e) => setFilterUnread(e.target.checked)} /> Unread only
                 </label>
                 <button type="submit" className="btn-primary" style={{ padding: "6px", fontSize: "0.9rem" }}>Apply filters</button>
-                {/* Keyboard shortcuts live here now (owner 2026-12-05: the
-                    header row was crowded at stepped list widths) — one
-                    extra click, and the search box keeps its width. */}
+                {/* Gmail search operators: tap one to insert it into the
+                    search box (operator queries pass through raw — see
+                    queryHasOperators). */}
+                <div style={{ borderTop: "1px solid var(--glass-border)", paddingTop: "8px" }}>
+                  <div style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--text-secondary)", marginBottom: "6px" }}>Search operators</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                    {["from:", "to:", "subject:", "has:attachment", "is:unread", "is:starred", "in:inbox", "in:sent", "before:2026/01/01", "after:2026/01/01"].map((op) => (
+                      <button
+                        key={op}
+                        type="button"
+                        title={`Insert "${op}" into the search box`}
+                        onClick={() => setSearchQuery((prev) => (prev.trim() ? `${prev.trim()} ${op}` : op))}
+                        style={{ background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", borderRadius: "var(--radius-full)", padding: "2px 9px", cursor: "pointer", fontSize: "0.75rem", fontFamily: "monospace" }}
+                      >
+                        {op}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {/* Keyboard shortcuts live here (owner 2026-12-05: the header
+                    row was crowded at stepped list widths) — the button and
+                    the ? key open the same centred overlay. */}
                 <button
                   type="button"
                   aria-expanded={showShortcuts}
-                  onClick={() => setShowShortcuts((v) => !v)}
+                  onClick={() => setShowShortcuts(true)}
                   style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-secondary)", fontSize: "0.8rem", display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 0", alignSelf: "flex-start" }}
                 >
                   <Keyboard size={14} /> Keyboard shortcuts
@@ -2256,6 +2345,42 @@ export default function InboxPage({ openConnectPopup } = {}) {
               <p role="alert" style={{ margin: 0, fontSize: "0.82rem", color: "var(--danger)" }}>{connectError}</p>
             )}
           </div>
+        ) : isScheduledSpace ? (
+          <div style={{ flex: 1, overflowY: "auto", padding: "8px 12px" }}>
+            {scheduledTasks.length === 0 && !loadError ? (
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px", padding: "48px 16px", color: "var(--text-secondary)", textAlign: "center" }}>
+                <Clock size={34} style={{ opacity: 0.4 }} />
+                <p style={{ margin: 0, fontWeight: 600, color: "var(--text-primary)", fontSize: "0.95rem" }}>Nothing scheduled</p>
+                <p style={{ margin: 0, fontSize: "0.85rem" }}>Send-later messages and snoozed mail will appear here until they fire.</p>
+              </div>
+            ) : (
+              scheduledTasks.map((task) => (
+                <div key={task.id} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 8px", borderBottom: "1px solid var(--glass-border)", minWidth: 0 }}>
+                  <Clock size={16} style={{ color: "var(--accent)", flexShrink: 0 }} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {task.type === "SNOOZE" ? "Snoozed message" : (task.subject || "(No subject)")}
+                    </div>
+                    <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {task.type === "SNOOZE"
+                        ? `Returns ${new Date(task.executeAt).toLocaleString()}`
+                        : `${task.to ? `To: ${task.to} · ` : ""}Sends ${new Date(task.executeAt).toLocaleString()}`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="lm-icon-btn"
+                    aria-label={task.type === "SNOOZE" ? "Cancel snooze" : "Cancel scheduled send"}
+                    title={task.type === "SNOOZE" ? "Cancel snooze" : "Cancel scheduled send"}
+                    onClick={() => cancelScheduledTask(task)}
+                    style={{ flexShrink: 0 }}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         ) : emails.length === 0 && !loadError ? (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "48px 24px", color: "var(--text-secondary)", gap: "12px" }}>
             {hasFilters ? <Tag size={36} style={{ opacity: 0.4 }} /> : <Inbox size={36} style={{ opacity: 0.4 }} />}
@@ -2279,6 +2404,10 @@ export default function InboxPage({ openConnectPopup } = {}) {
                 const isActive = activeEmail?.id === email.id;
                 const isFocused = focusedIndex === index;
                 const chips = labelChipsFor(email);
+                // One pill + a "+N" count in the action row (measured: two
+                // pills beside five 30px buttons collapsed the second pill
+                // to a sliver at the stepped 360px pane — one full pill and
+                // the count beats two unreadable ones).
                 const rowChip = chips[0] || null;
                 const allLabelCount = (email.labelIds || []).filter((id) => !SYSTEM_LABELS.has(id) && labelColors[id]).length;
                 const rowExtraChips = Math.max(0, allLabelCount - (rowChip ? 1 : 0));
@@ -2358,12 +2487,15 @@ export default function InboxPage({ openConnectPopup } = {}) {
                           {relativeDate(email.date)}
                         </span>
                       </div>
-                      <div style={{
-                        fontWeight: email.isUnread ? 600 : 500,
-                        color: email.isUnread ? "var(--text-primary)" : "var(--text-secondary)",
-                        fontSize: "0.85rem", lineHeight: 1.35,
-                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                      }}>
+                      <div
+                        className="lm-row-subject"
+                        title={email.subject}
+                        style={{
+                          fontWeight: email.isUnread ? 600 : 500,
+                          color: email.isUnread ? "var(--text-primary)" : "var(--text-secondary)",
+                          fontSize: "0.85rem", lineHeight: 1.35,
+                        }}
+                      >
                         {email.subject}
                       </div>
                       <div className="lm-row-snippet-line">
@@ -2380,26 +2512,34 @@ export default function InboxPage({ openConnectPopup } = {}) {
                         <span className="lm-row-snippet" title={(email.preview || email.snippet || "").replace(/&quot;/g, '"')}>
                           {(email.preview || email.snippet || "").replace(/&quot;/g, '"')}
                         </span>
-                        {rowChip && renderChip(rowChip, "lm-row-chip")}
-                        {rowExtraChips > 0 && <span className="lm-chip lm-row-chip" title={`${rowExtraChips} more labels`}>+{rowExtraChips}</span>}
                       </div>
-                      {/* Quick actions: in-flow mini-row BELOW the snippet
-                          (owner 2026-12-05) — never over participant/subject/
-                          snippet text in hover, focus-within, touch or
-                          selected states. Reveal is opacity-only. */}
+                      {/* Label pills + quick actions share ONE in-flow mini-row
+                          BELOW the snippet (owner 2026-12-05 round 2): pills
+                          left (always visible), buttons right (opacity-only
+                          reveal) — never over participant/subject/snippet
+                          text in hover, focus-within, touch or selected
+                          states. The snippet line above is now chip-free, so
+                          prose gets the full column width. */}
                       <div className="lm-row-actions" onClick={(e) => e.stopPropagation()}>
-                        {isTrashSpace ? (
-                          <>
-                            <button type="button" aria-label="Restore from Trash" title="Restore" onClick={() => handleRestoreSelected([email])}><Inbox size={14} /></button>
-                          </>
-                        ) : (
-                          <>
-                            <button type="button" aria-label="Archive" title="Archive (E)" onClick={() => handleArchiveEmail(email)}><Archive size={14} /></button>
-                            <button type="button" aria-label="Move to Trash" title="Trash" onClick={() => handleQuickTrash(email)}><Trash2 size={14} /></button>
-                          </>
-                        )}
-                        <button type="button" aria-label="Mark as unread" title="Mark unread" onClick={() => handleMarkUnreadSingle(email)}><MailOpen size={14} /></button>
-                        <button type="button" className="lm-row-action-star" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
+                        <div className="lm-row-action-labels">
+                          {rowChip && renderChip(rowChip, "lm-row-chip")}
+                          {rowExtraChips > 0 && <span className="lm-chip lm-row-chip" title={`${rowExtraChips} more labels`}>+{rowExtraChips}</span>}
+                        </div>
+                        <div className="lm-row-actions-buttons">
+                          {isTrashSpace ? (
+                            <>
+                              <button type="button" aria-label="Restore from Trash" title="Restore" onClick={() => handleRestoreSelected([email])}><Inbox size={14} /></button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" aria-label="Archive" title="Archive (E)" onClick={() => handleArchiveEmail(email)}><Archive size={14} /></button>
+                              <button type="button" aria-label="Snooze until tomorrow 8 AM" title="Snooze until tomorrow 8 AM" onClick={() => handleSnooze(email, "TOMORROW")}><Clock size={14} /></button>
+                              <button type="button" aria-label="Move to Trash" title="Trash (#)" onClick={() => handleQuickTrash(email)}><Trash2 size={14} /></button>
+                            </>
+                          )}
+                          <button type="button" aria-label="Mark as unread" title="Mark unread (U)" onClick={() => handleMarkUnreadSingle(email)}><MailOpen size={14} /></button>
+                          <button type="button" className="lm-row-action-star" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star (S)" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2469,6 +2609,32 @@ export default function InboxPage({ openConnectPopup } = {}) {
         <div className="pop-in" role="status" style={{ position: "fixed", bottom: "80px", left: "50%", transform: "translateX(-50%)", background: "var(--text-primary)", color: "var(--bg-color)", padding: "12px 24px", borderRadius: "var(--radius-full)", boxShadow: "var(--shadow-lg)", fontWeight: 600, zIndex: "var(--z-toast)", display: "flex", alignItems: "center", gap: "16px" }}>
           <span>{undoToast}</span>
           <button type="button" onClick={handleUndo} style={{ background: "var(--bg-color)", color: "var(--text-primary)", border: "none", padding: "4px 12px", borderRadius: "var(--radius-full)", fontWeight: 600, cursor: "pointer" }}>Undo</button>
+        </div>
+      )}
+
+      {showShortcuts && (
+        <div className="lm-shortcuts-backdrop" role="presentation" onClick={() => setShowShortcuts(false)}>
+          <div className="pop-in lm-shortcuts-dialog" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
+              <span style={{ fontWeight: 600, color: "var(--text-primary)", fontSize: "0.95rem" }}>Keyboard shortcuts</span>
+              <button type="button" className="lm-icon-btn" aria-label="Close keyboard shortcuts" title="Close (Esc)" onClick={() => setShowShortcuts(false)} style={{ width: "28px", height: "28px" }}><X size={15} /></button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 24px", fontSize: "0.82rem" }}>
+              {[
+                ["c", "Compose"], ["r", "Reply"], ["e", "Archive"], ["#", "Move to Trash"],
+                ["s", "Star / unstar"], ["u", "Mark unread"], ["x", "Select message"],
+                ["j / k", "Next / previous"], ["Enter / o", "Open message"],
+                ["/", "Jump to search"], ["f", "Full-screen message"], ["Esc", "Close / exit full"],
+                ["⌘/Ctrl+K", "Command palette"], ["?", "This shortcuts list"],
+              ].map(([key, label]) => (
+                <div key={key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "16px" }}>
+                  <kbd style={{ background: "var(--surface-raised)", border: "1px solid var(--glass-border)", borderRadius: "4px", padding: "2px 7px", fontFamily: "monospace", color: "var(--text-primary)", flexShrink: 0 }}>{key}</kbd>
+                  <span style={{ color: "var(--text-secondary)", textAlign: "right" }}>{label}</span>
+                </div>
+              ))}
+            </div>
+            <p style={{ margin: "12px 0 0", fontSize: "0.78rem", color: "var(--text-muted)" }}>Shortcuts pause while you type or while compose is open.</p>
+          </div>
         </div>
       )}
 

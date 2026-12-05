@@ -17,7 +17,18 @@ import {
   CheckCircle2,
   ClipboardList,
   Send,
+  Smile,
+  ListOrdered,
+  Quote,
+  FileText,
 } from "../../components/Icons.js";
+import {
+  parseRecipientTokens,
+  serializeRecipients,
+  isValidRecipient,
+  validateRecipientField,
+  splitPastedRecipients,
+} from "../../lib/recipients.js";
 
 const ToolbarBtn = ({ onClick, active, title, children }) => (
   <button
@@ -39,36 +50,124 @@ const ToolbarBtn = ({ onClick, active, title, children }) => (
   </button>
 );
 
-// Slim recipient field row (owner 2026-12-05): 4px vertical padding, 46px
-// label, 30px control — five of these no longer starve the editor. A module-
-// level component (not a render-time helper) so the dropdown ref passes as a
-// normal prop; the ref is only touched inside event handlers.
-function RecipientField({ id, label, val, onChange, dropdownRef, contacts, onPick, controls }) {
+// Recipient token field (owner 2026-12-05 round 2): committed addresses are
+// chips (invalid ones flagged danger), the trailing input takes the next
+// address — Enter/,/;/paste/blur commit, Backspace on an empty input removes
+// the last chip. The parent keeps ONE serialised string value ("a@b.com,
+// Name <c@d.com>") so draft/send payloads are unchanged; `flushRef` exposes a
+// synchronous commit (returning the serialised value) so Send can flush a
+// still-typed address instead of losing it. A module-level component (not a
+// render-time helper) per the 2026-12-05 refs rule.
+function RecipientField({ id, label, val, onChange, contacts = [], controls, flushRef, onValidityChange }) {
+  const [draft, setDraft] = useState("");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const tokens = parseRecipientTokens(val);
+  const draftRef = useRef("");
+  const tokensRef = useRef(tokens);
+  useEffect(() => { draftRef.current = draft; }, [draft]);
+  useEffect(() => { tokensRef.current = tokens; }, [tokens]);
+
+  const commit = useCallback((text) => {
+    const incoming = splitPastedRecipients(text);
+    if (!incoming.length) return serializeRecipients(tokensRef.current);
+    const seen = new Set(tokensRef.current.map((t) => t.toLowerCase()));
+    const next = [...tokensRef.current];
+    for (const token of incoming) {
+      if (!seen.has(token.toLowerCase())) { next.push(token); seen.add(token.toLowerCase()); }
+    }
+    const serialized = serializeRecipients(next);
+    onChange(serialized);
+    setDraft("");
+    return serialized;
+  }, [onChange]);
+
+  // Synchronous flush for the parent's Send path: commit whatever is typed
+  // and hand back the final serialised value for payload + validation.
+  useEffect(() => {
+    if (flushRef) flushRef.current = () => commit(draftRef.current);
+  }, [flushRef, commit]);
+
+  const valid = tokens.every(isValidRecipient);
+  useEffect(() => { onValidityChange?.(valid); }, [valid, onValidityChange]);
+
+  const removeAt = (index) => {
+    onChange(serializeRecipients(tokens.filter((_, i) => i !== index)));
+  };
+
+  const suggestions = contacts
+    .filter((c) => draft && c.toLowerCase().includes(draft.toLowerCase()) && !tokens.some((t) => t.toLowerCase() === c.toLowerCase()))
+    .slice(0, 10);
+
   return (
     <div style={{ position: "relative", display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "4px 12px", alignItems: "center" }}>
       <label htmlFor={`compose-${id}`} style={{ width: "46px", color: "var(--text-secondary)", fontSize: "0.85rem", flexShrink: 0 }}>{label}</label>
-      <input
-        id={`compose-${id}`}
-        type="text" value={val} onChange={e => onChange(e.target.value)}
-        onFocus={() => { if (dropdownRef.current) dropdownRef.current.style.display = "block"; }}
-        onBlur={() => setTimeout(() => { if (dropdownRef.current) dropdownRef.current.style.display = "none"; }, 200)}
-        style={{ flex: 1, minWidth: 0, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "3px 8px", borderRadius: "var(--radius-sm)", outline: "none", fontSize: "0.85rem", height: "30px" }}
-      />
-      {controls}
-      <div ref={dropdownRef} style={{ display: "none", position: "absolute", top: "100%", left: "58px", right: "12px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", zIndex: 10, maxHeight: "200px", overflowY: "auto", boxShadow: "var(--shadow-md)" }}>
-        {contacts.filter(c => c.toLowerCase().includes(val.toLowerCase()) && c !== val).slice(0, 10).map((c, i) => (
-          <button
-            type="button"
-            key={i}
-            onClick={() => { onPick(c); if (dropdownRef.current) dropdownRef.current.style.display = "none"; }}
-            style={{ display: 'block', width: '100%', textAlign: 'left', padding: "8px 16px", cursor: "pointer", color: "var(--text-primary)", background: 'transparent', border: 'none', borderBottom: '1px solid var(--glass-border)' }}
-            onMouseOver={e => e.currentTarget.style.background = "var(--surface-hover)"}
-            onMouseOut={e => e.currentTarget.style.background = "transparent"}
-          >
-            {c}
-          </button>
-        ))}
+      <div className="lm-recipient-box">
+        {tokens.map((token, i) => {
+          const invalid = !isValidRecipient(token);
+          return (
+            <span key={`${token}-${i}`} className={`lm-recipient-chip${invalid ? " lm-recipient-chip--invalid" : ""}`} title={invalid ? `${token} — doesn't look like an email address` : token}>
+              <span className="lm-recipient-chip-text">{token}</span>
+              <button
+                type="button"
+                className="lm-recipient-chip-remove"
+                aria-label={`Remove recipient ${token}`}
+                title="Remove recipient"
+                onMouseDown={(e) => { e.preventDefault(); removeAt(i); }}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          );
+        })}
+        <input
+          id={`compose-${id}`}
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onFocus={() => setDropdownOpen(true)}
+          onBlur={() => { setDropdownOpen(false); commit(draftRef.current); }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === "," || e.key === ";") {
+              e.preventDefault();
+              commit(draftRef.current);
+            } else if (e.key === "Backspace" && !draftRef.current && tokensRef.current.length) {
+              e.preventDefault();
+              const next = tokensRef.current.slice(0, -1);
+              onChange(serializeRecipients(next));
+            }
+          }}
+          onPaste={(e) => {
+            const text = e.clipboardData?.getData("text") || "";
+            if (/[,;\n]/.test(text)) {
+              e.preventDefault();
+              commit(`${draftRef.current} ${text}`);
+            }
+          }}
+          placeholder={tokens.length ? "" : id === "to" ? "Recipients" : ""}
+          aria-label={`${label} recipients`}
+          aria-invalid={!valid || undefined}
+          className="lm-recipient-input"
+        />
       </div>
+      {controls}
+      {dropdownOpen && suggestions.length > 0 && (
+        <div role="listbox" aria-label="Contact suggestions" style={{ position: "absolute", top: "100%", left: "58px", right: "12px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", zIndex: 10, maxHeight: "200px", overflowY: "auto", boxShadow: "var(--shadow-md)" }}>
+          {suggestions.map((c, i) => (
+            <button
+              type="button"
+              key={i}
+              role="option"
+              aria-selected="false"
+              onMouseDown={(e) => { e.preventDefault(); commit(c); }}
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: "8px 16px", cursor: "pointer", color: "var(--text-primary)", background: 'transparent', border: 'none', borderBottom: '1px solid var(--glass-border)' }}
+              onMouseOver={e => e.currentTarget.style.background = "var(--surface-hover)"}
+              onMouseOut={e => e.currentTarget.style.background = "transparent"}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -110,14 +209,38 @@ export default function ComposeModal({
   const [scheduleTime, setScheduleTime] = useState("");
   const [aliases, setAliases] = useState([]);
   const [aliasError, setAliasError] = useState("");
+  // Recipient-token validation (committed chips): Send/Schedule flush each
+  // field synchronously, then validate the flushed strings.
+  const [recipientValidity, setRecipientValidity] = useState({ to: true, cc: true, bcc: true });
+  const [recipientError, setRecipientError] = useState("");
+  const toFlushRef = useRef(null);
+  const ccFlushRef = useRef(null);
+  const bccFlushRef = useRef(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const dragCounterRef = useRef(0);
+  // Latest-value refs for the debounced autosave: onChange handlers call
+  // triggerAutoSave() right after setState, so closures captured the PREVIOUS
+  // value and every autosave lagged one edit behind (fixed 2026-12-05).
+  const toRef = useRef(to);
+  const ccRef = useRef(cc);
+  const bccRef = useRef(bcc);
+  const subjectRef = useRef(subject);
+  const aliasIdRef = useRef(aliasId);
+  const attachmentsRef = useRef(attachments);
+  useEffect(() => { toRef.current = to; }, [to]);
+  useEffect(() => { ccRef.current = cc; }, [cc]);
+  useEffect(() => { bccRef.current = bcc; }, [bcc]);
+  useEffect(() => { subjectRef.current = subject; }, [subject]);
+  useEffect(() => { aliasIdRef.current = aliasId; }, [aliasId]);
+  useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
   // Deterministic on the server; the stored preference is applied after hydration.
   const [expanded, setExpanded] = useState(true);
 
   const dialogRef = useRef(null);
   const onCloseRef = useRef(onClose);
-  const toDropdownRef = useRef(null);
-  const ccDropdownRef = useRef(null);
-  const bccDropdownRef = useRef(null);
   const autoSaveTimer = useRef(null);
 
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
@@ -313,24 +436,29 @@ export default function ComposeModal({
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = setTimeout(async () => {
       const html = getBodyHTML();
-      if (!to && !cc && !bcc && !subject && html === "<p></p>" && attachments.length === 0) return;
+      const current = {
+        to: toRef.current, cc: ccRef.current, bcc: bccRef.current,
+        subject: subjectRef.current, aliasId: aliasIdRef.current, attachments: attachmentsRef.current,
+      };
+      if (!current.to && !current.cc && !current.bcc && !current.subject && html === "<p></p>" && current.attachments.length === 0) return;
       setSaveStatus("Saving…");
       try {
         const res = await fetch("/api/gmail/draft", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ draftId, to, cc, bcc, subject, body: html, aliasId, attachments, accountId: initialAccountId })
+          body: JSON.stringify({ draftId: draftIdRef.current, ...current, body: html, accountId: initialAccountId })
         });
         const data = await res.json();
         if (data.draftId) {
           setDraftId(data.draftId);
           draftIdRef.current = data.draftId;
-          setSaveStatus("Saved");
-          setTimeout(() => setSaveStatus(""), 2500);
+          // Persistent status with the save time (owner round 2: the transient
+          // "Saved" that vanished after 2.5s read as no autosave at all).
+          setSaveStatus(`Draft saved ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
         }
-      } catch { setSaveStatus("Save failed"); }
+      } catch { setSaveStatus("Save failed — will retry as you type"); }
     }, 2000);
-  }, [attachments, aliasId, bcc, cc, draftId, getBodyHTML, initialAccountId, subject, to]);
+  }, [getBodyHTML, initialAccountId]);
 
   // Clean up auto-save timer on unmount
   useEffect(() => {
@@ -347,13 +475,27 @@ export default function ComposeModal({
 
   const handleSend = (e, scheduledDate = null) => {
     if (e) e.preventDefault();
-    const payload = { accountId: initialAccountId, to, cc, bcc, aliasId, subject, body: getBodyHTML(), attachments };
+    // Flush any still-typed recipient drafts synchronously, then validate the
+    // flushed strings — an invalid chip must never reach the send payload.
+    const finalTo = toFlushRef.current?.() ?? to;
+    const finalCc = ccFlushRef.current?.() ?? cc;
+    const finalBcc = bccFlushRef.current?.() ?? bcc;
+    const checks = [finalTo, finalCc, finalBcc].map(validateRecipientField);
+    if (checks.some((c) => !c.valid)) {
+      setRecipientError("Check the highlighted recipient addresses — they don't look like valid email addresses.");
+      return;
+    }
+    setRecipientError("");
+    const payload = { accountId: initialAccountId, to: finalTo, cc: finalCc, bcc: finalBcc, aliasId, subject, body: getBodyHTML(), attachments };
     if (scheduledDate) {
       onClose({ type: "SCHEDULE", payload, draftId: draftIdRef.current, executeAt: scheduledDate });
     } else {
       onClose({ type: "SEND_NOW", payload, draftId: draftIdRef.current });
     }
   };
+
+  const recipientsValid = recipientValidity.to && recipientValidity.cc && recipientValidity.bcc;
+  const hasCommittedRecipient = parseRecipientTokens(to).length > 0;
 
   const handleDiscard = async () => {
     const id = draftIdRef.current || draftId;
@@ -368,17 +510,45 @@ export default function ComposeModal({
     onClose(false);
   };
 
-  const handleFileChange = (e) => {
-    Array.from(e.target.files).forEach(file => {
+  // One attach path for the picker, drag-and-drop and clipboard paste.
+  const addAttachmentFiles = useCallback((fileList) => {
+    Array.from(fileList || []).forEach(file => {
       const reader = new FileReader();
-      reader.onload = (ev) => setAttachments(prev => [...prev, {
-        filename: file.name,
-        mimeType: file.type || "application/octet-stream",
-        size: file.size,
-        data: ev.target.result.split(",")[1],
-      }]);
+      reader.onload = (ev) => setAttachments(prev => {
+        if (prev.some((a) => a.filename === file.name && a.size === file.size)) return prev;
+        return [...prev, {
+          filename: file.name,
+          mimeType: file.type || "application/octet-stream",
+          size: file.size,
+          data: String(ev.target.result || "").split(",")[1] || "",
+        }];
+      });
       reader.readAsDataURL(file);
     });
+  }, []);
+
+  const handleFileChange = (e) => {
+    addAttachmentFiles(e.target.files);
+    e.target.value = ""; // allow re-adding the same file after removal
+  };
+
+  const onDragEnter = (e) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dragCounterRef.current += 1;
+    setDragActive(true);
+  };
+  const onDragLeave = (e) => {
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) setDragActive(false);
+  };
+  const onDragOver = (e) => { if (e.dataTransfer?.types?.includes("Files")) e.preventDefault(); };
+  const onDrop = (e) => {
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    dragCounterRef.current = 0;
+    setDragActive(false);
+    addAttachmentFiles(e.dataTransfer.files);
   };
 
   const handleAIDraft = async (command) => {
@@ -395,10 +565,20 @@ export default function ComposeModal({
     setAiMenuOpen(false);
     setAiLoading(true);
     try {
+      // Reply-context awareness: subject/recipients + the surrounding draft
+      // text ride along as guarded context (fenced, never output) so the
+      // rewrite keeps names, tone and topic instead of working in a vacuum.
+      const docText = editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n").trim();
+      const context = [
+        toRef.current ? `To: ${toRef.current}` : "",
+        ccRef.current ? `Cc: ${ccRef.current}` : "",
+        subjectRef.current ? `Subject: ${subjectRef.current}` : "",
+        docText ? `Draft so far:\n${docText.slice(0, 3500)}` : "",
+      ].filter(Boolean).join("\n");
       const res = await fetch("/api/ai/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: selectedText, command }),
+        body: JSON.stringify({ text: selectedText, command, context }),
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
@@ -410,12 +590,40 @@ export default function ComposeModal({
     }
   };
 
-  const setLink = () => {
-    const prev = editor?.getAttributes("link").href || "";
-    const url = window.prompt("Link URL:", prev);
-    if (url === null) return;
-    if (url === "") { editor?.chain().focus().extendMarkRange("link").unsetLink().run(); return; }
+  // Inline link popover (replaces window.prompt, which embeds unreliably):
+  // prefilled with the current link, scheme-less hosts get https://.
+  const openLinkPopover = () => {
+    setLinkUrl(editor?.getAttributes("link").href || "");
+    setEmojiOpen(false);
+    setLinkOpen((v) => !v);
+  };
+  const applyLink = () => {
+    let url = linkUrl.trim();
+    if (!url) { editor?.chain().focus().extendMarkRange("link").unsetLink().run(); setLinkOpen(false); return; }
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith("#")) url = `https://${url}`;
     editor?.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+    setLinkOpen(false);
+  };
+  const removeLink = () => {
+    editor?.chain().focus().extendMarkRange("link").unsetLink().run();
+    setLinkOpen(false);
+  };
+
+  const EMOJIS = ["😊", "👍", "🙏", "🎉", "✅", "📦", "🚚", "💬", "📞", "✉️", "🌟", "❤️", "👏", "🔔", "📅", "💡", "🤝", "🙌", "😀", "😅", "🤔", "👋", "🏆", "💯"];
+  const insertEmoji = (emoji) => {
+    editor?.chain().focus().insertContent(emoji).run();
+    setEmojiOpen(false);
+  };
+
+  const formatBytes = (bytes) => {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+  const attachmentPreviewSrc = (att) => {
+    if (!att?.data || !/^image\//i.test(att.mimeType || "")) return null;
+    return String(att.data).startsWith("data:") ? att.data : `data:${att.mimeType};base64,${att.data}`;
   };
 
   // Compact "Cc"/"Bcc" text button on the To row (Gmail pattern).
@@ -428,13 +636,19 @@ export default function ComposeModal({
       aria-modal="true"
       aria-labelledby="compose-title"
       aria-describedby="compose-desc"
+      aria-dropeffect="move"
+      onDragEnter={onDragEnter}
+      onDragLeave={onDragLeave}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
       className={isInline ? "lm-compose lm-compose-inline pop-in" : "lm-compose lm-compose-modal pop-in"}
       style={isInline ? {
-        width: "100%", height: "100%", display: "flex", flexDirection: "column",
+        width: "100%", height: "100%", display: "flex", flexDirection: "column", position: "relative",
         background: "transparent", padding: "32px"
       } : modalStyle}
     >
-      <p id="compose-desc" className="sr-only">Compose a message. Press Escape or use the Close button to exit.</p>
+      <p id="compose-desc" className="sr-only">Compose a message. Press Escape or use the Close button to exit. You can drop files anywhere in this window to attach them.</p>
+      {dragActive && <div className="lm-compose-drop-overlay" role="status">Drop files to attach</div>}
       <header
         onMouseDown={(e) => { if (!e.target.closest("button")) beginDrag(e); }}
         title={isInline ? undefined : "Drag to move the compose window"}
@@ -490,8 +704,9 @@ export default function ComposeModal({
         <RecipientField
           id="to" label="To:" val={to}
           onChange={(v) => { setTo(v); triggerAutoSave(); }}
-          onPick={(c) => { setTo(c); triggerAutoSave(); }}
-          dropdownRef={toDropdownRef} contacts={contacts}
+          flushRef={toFlushRef}
+          onValidityChange={(valid) => setRecipientValidity((prev) => (prev.to === valid ? prev : { ...prev, to: valid }))}
+          contacts={contacts}
           controls={(
             <>
               {!showCc && (
@@ -507,17 +722,24 @@ export default function ComposeModal({
           <RecipientField
             id="cc" label="Cc:" val={cc}
             onChange={(v) => { setCc(v); triggerAutoSave(); }}
-            onPick={(c) => { setCc(c); triggerAutoSave(); }}
-            dropdownRef={ccDropdownRef} contacts={contacts}
+            flushRef={ccFlushRef}
+            onValidityChange={(valid) => setRecipientValidity((prev) => (prev.cc === valid ? prev : { ...prev, cc: valid }))}
+            contacts={contacts}
           />
         )}
         {showBcc && (
           <RecipientField
             id="bcc" label="Bcc:" val={bcc}
             onChange={(v) => { setBcc(v); triggerAutoSave(); }}
-            onPick={(c) => { setBcc(c); triggerAutoSave(); }}
-            dropdownRef={bccDropdownRef} contacts={contacts}
+            flushRef={bccFlushRef}
+            onValidityChange={(valid) => setRecipientValidity((prev) => (prev.bcc === valid ? prev : { ...prev, bcc: valid }))}
+            contacts={contacts}
           />
+        )}
+        {recipientError && (
+          <div role="alert" style={{ padding: "6px 12px", fontSize: "0.8rem", color: "var(--danger)", borderBottom: "1px solid var(--glass-border)" }}>
+            {recipientError}
+          </div>
         )}
 
         {/* Subject */}
@@ -527,18 +749,72 @@ export default function ComposeModal({
             style={{ flex: 1, minWidth: 0, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "3px 8px", borderRadius: "var(--radius-sm)", outline: "none", fontSize: "0.85rem", height: "30px" }} />
         </div>
 
-        {/* Toolbar */}
-        <div style={{ display: "flex", gap: "4px", padding: "6px 12px", borderBottom: "1px solid var(--glass-border)", background: "var(--glass-bg)", flexWrap: "wrap" }}>
+        {/* Toolbar (round 2: fuller formatting + inline link/emoji popovers;
+            clear formatting is now labelled — the old bare × read as a
+            close button). Text colour/highlight deferred: needs the Tiptap
+            colour extension, not installed (see REVIEW §4O). */}
+        <div style={{ position: "relative", display: "flex", gap: "4px", padding: "6px 12px", borderBottom: "1px solid var(--glass-border)", background: "var(--glass-bg)", flexWrap: "wrap", alignItems: "center" }}>
           <ToolbarBtn onClick={() => editor?.chain().focus().toggleBold().run()} active={editor?.isActive("bold")} title="Bold"><b>B</b></ToolbarBtn>
           <ToolbarBtn onClick={() => editor?.chain().focus().toggleItalic().run()} active={editor?.isActive("italic")} title="Italic"><i>I</i></ToolbarBtn>
           <ToolbarBtn onClick={() => editor?.chain().focus().toggleUnderline().run()} active={editor?.isActive("underline")} title="Underline"><u>U</u></ToolbarBtn>
-          <ToolbarBtn onClick={setLink} active={editor?.isActive("link")} title="Link"><Link2 size={14} /></ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().toggleStrike().run()} active={editor?.isActive("strike")} title="Strikethrough"><span style={{ textDecoration: "line-through" }}>S</span></ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} active={editor?.isActive("heading", { level: 2 })} title="Heading">H2</ToolbarBtn>
+          <ToolbarBtn onClick={openLinkPopover} active={editor?.isActive("link")} title="Insert link"><Link2 size={14} /></ToolbarBtn>
           <ToolbarBtn onClick={() => editor?.chain().focus().toggleBulletList().run()} active={editor?.isActive("bulletList")} title="Bullet list"><ClipboardList size={14} /> List</ToolbarBtn>
-          <ToolbarBtn onClick={() => editor?.chain().focus().clearNodes().unsetAllMarks().run()} active={false} title="Clear formatting"><X size={14} /></ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().toggleOrderedList().run()} active={editor?.isActive("orderedList")} title="Numbered list"><ListOrdered size={14} /></ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().toggleBlockquote().run()} active={editor?.isActive("blockquote")} title="Quote"><Quote size={14} /></ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().toggleCode().run()} active={editor?.isActive("code")} title="Inline code"><span style={{ fontFamily: "monospace", fontSize: "0.8rem" }}>{"</>"}</span></ToolbarBtn>
+          <ToolbarBtn onClick={() => { setEmojiOpen((v) => !v); setLinkOpen(false); }} active={emojiOpen} title="Insert emoji"><Smile size={14} /></ToolbarBtn>
+          <ToolbarBtn onClick={() => editor?.chain().focus().clearNodes().unsetAllMarks().run()} active={false} title="Clear formatting">Clear</ToolbarBtn>
+          {linkOpen && (
+            <div role="dialog" aria-label="Insert link" style={{ position: "absolute", top: "calc(100% + 4px)", left: "12px", zIndex: 1002, display: "flex", alignItems: "center", gap: "6px", padding: "10px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", boxShadow: "var(--shadow-md)" }}>
+              <label htmlFor="compose-link-url" style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>URL</label>
+              <input
+                id="compose-link-url"
+                type="text"
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyLink(); } }}
+                placeholder="https://example.com"
+                autoFocus
+                style={{ width: "220px", padding: "6px 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--glass-border)", background: "var(--glass-bg)", color: "var(--text-primary)" }}
+              />
+              <button type="button" className="btn-primary" onClick={applyLink} style={{ padding: "6px 12px" }}>Apply</button>
+              {editor?.isActive("link") && (
+                <button type="button" onClick={removeLink} style={{ background: "none", border: "none", color: "var(--danger)", cursor: "pointer", fontSize: "0.82rem", padding: "6px 4px" }}>Remove</button>
+              )}
+              <button type="button" onClick={() => setLinkOpen(false)} aria-label="Close link editor" style={{ background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", display: "inline-flex", padding: "4px" }}><X size={14} /></button>
+            </div>
+          )}
+          {emojiOpen && (
+            <div role="dialog" aria-label="Insert emoji" style={{ position: "absolute", top: "calc(100% + 4px)", left: "12px", zIndex: 1002, display: "grid", gridTemplateColumns: "repeat(8, 32px)", gap: "2px", padding: "8px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", boxShadow: "var(--shadow-md)" }}>
+              {EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  aria-label={`Insert emoji ${emoji}`}
+                  onMouseDown={(e) => { e.preventDefault(); insertEmoji(emoji); }}
+                  style={{ width: "32px", height: "32px", fontSize: "1.05rem", background: "transparent", border: "none", borderRadius: "var(--radius-sm)", cursor: "pointer", padding: 0 }}
+                  onMouseOver={e => e.currentTarget.style.background = "var(--surface-hover)"}
+                  onMouseOut={e => e.currentTarget.style.background = "transparent"}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Tiptap Editor — flex-grows to fill the window (see .lm-compose-editor) */}
-        <div className="lm-compose-editor" style={{ position: "relative", flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+        {/* Tiptap Editor — flex-grows to fill the window (see .lm-compose-editor).
+            Pasting files/images attaches them (same path as drop/picker). */}
+        <div
+          className="lm-compose-editor"
+          style={{ position: "relative", flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column" }}
+          onPaste={(e) => {
+            const files = e.clipboardData?.files;
+            if (files?.length) { e.preventDefault(); addAttachmentFiles(files); }
+          }}
+        >
           <EditorContent editor={editor} />
           {aiLoading && (
             <div role="status" aria-live="polite" style={{ position: "absolute", inset: 0, background: "var(--glass-bg)", backdropFilter: 'blur(2px)', display: "flex", alignItems: "center", justifyContent: "center", gap: '8px', color: "var(--text-primary)", fontWeight: 600 }}>
@@ -547,24 +823,36 @@ export default function ComposeModal({
           )}
         </div>
 
-        {/* Attachments */}
+        {/* Attachments — honest previews: image thumbnails where we hold the
+            bytes, type icon + size otherwise; every chip removable. */}
         {attachments.length > 0 && (
           <div style={{ padding: "8px 16px", borderTop: "1px solid var(--glass-border)", display: "flex", flexWrap: "wrap", gap: "8px" }}>
-            {attachments.map((att, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", gap: "4px", background: "var(--surface-hover)", padding: "4px 8px", borderRadius: "var(--radius-sm)", fontSize: "0.8rem" }}>
-                <Paperclip size={13} />
-                <span style={{ maxWidth: "100px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{att.filename}</span>
-                <button
-                  type="button"
-                  onClick={() => setAttachments(p => p.filter((_, j) => j !== i))}
-                  aria-label={`Remove attachment ${att.filename}`}
-                  title="Remove attachment"
-                  style={{ background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", padding: 0, display: 'inline-flex' }}
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            ))}
+            {attachments.map((att, i) => {
+              const previewSrc = attachmentPreviewSrc(att);
+              return (
+                <div key={i} style={{ display: "flex", alignItems: "center", gap: "6px", background: "var(--surface-hover)", padding: "4px 6px 4px 4px", borderRadius: "var(--radius-sm)", fontSize: "0.8rem", border: "1px solid var(--glass-border)" }}>
+                  {previewSrc ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- local attachment bytes, next/image can't size data URLs
+                    <img src={previewSrc} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} style={{ width: "28px", height: "28px", objectFit: "cover", borderRadius: "4px", flexShrink: 0 }} />
+                  ) : (
+                    <span style={{ display: "inline-flex", width: "28px", height: "28px", alignItems: "center", justifyContent: "center", color: "var(--text-secondary)", flexShrink: 0 }}>
+                      {att.mimeType?.startsWith("application/pdf") ? <FileText size={15} /> : <Paperclip size={15} />}
+                    </span>
+                  )}
+                  <span style={{ maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{att.filename}</span>
+                  {formatBytes(att.size) && <span style={{ color: "var(--text-muted)", fontSize: "0.72rem" }}>{formatBytes(att.size)}</span>}
+                  <button
+                    type="button"
+                    onClick={() => setAttachments(p => p.filter((_, j) => j !== i))}
+                    aria-label={`Remove attachment ${att.filename}`}
+                    title="Remove attachment"
+                    style={{ background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", padding: 0, display: 'inline-flex' }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -573,7 +861,7 @@ export default function ComposeModal({
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <div>
               <input type="file" id="file-upload" multiple onChange={handleFileChange} style={{ display: "none" }} />
-              <label htmlFor="file-upload" style={{ cursor: "pointer", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "6px", fontSize: '0.85rem' }}>
+              <label htmlFor="file-upload" title="Attach files — or drop/paste them anywhere in this window" style={{ cursor: "pointer", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "6px", fontSize: '0.85rem' }}>
                 <Paperclip size={16} /> Attach
               </label>
             </div>
@@ -606,8 +894,8 @@ export default function ComposeModal({
                 </div>
               )}
             </div>
-            <span role="status" aria-live="polite" style={{ fontSize: "0.8rem", color: saveStatus === "Save failed" ? 'var(--danger)' : 'var(--text-secondary)', opacity: saveStatus ? 1 : 0, transition: "opacity 0.3s", display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-              {saveStatus === "Saved" && <CheckCircle2 size={13} />}
+            <span role="status" aria-live="polite" title="Drafts autosave as you type" style={{ fontSize: "0.8rem", color: saveStatus.startsWith("Save failed") ? 'var(--danger)' : 'var(--text-secondary)', opacity: saveStatus ? 1 : 0, transition: "opacity 0.3s", display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+              {saveStatus.startsWith("Draft saved") && <CheckCircle2 size={13} />}
               {saveStatus}
             </span>
           </div>
@@ -629,11 +917,11 @@ export default function ComposeModal({
                 <div style={{ position: "absolute", bottom: "100%", right: 0, marginBottom: "8px", padding: "16px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", boxShadow: "var(--shadow-md)", zIndex: 1002, display: "flex", flexDirection: "column", gap: "8px", width: "250px" }}>
                   <label htmlFor="compose-schedule-time" style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>Schedule send:</label>
                   <input id="compose-schedule-time" type="datetime-local" value={scheduleTime} onChange={e => setScheduleTime(e.target.value)} style={{ padding: "8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--glass-border)", background: "var(--glass-bg)", color: "var(--text-primary)" }} />
-                  <button type="button" className="btn-primary" onClick={() => handleSend(null, scheduleTime)} disabled={!scheduleTime || !to}>Schedule Send</button>
+                  <button type="button" className="btn-primary" onClick={() => handleSend(null, scheduleTime)} disabled={!scheduleTime || !hasCommittedRecipient || !recipientsValid}>Schedule Send</button>
                 </div>
               )}
             </div>
-            <button type="submit" disabled={sending || aiLoading || !to} className="btn-primary" style={{ padding: "8px 20px", borderRadius: "0 var(--radius-md) var(--radius-md) 0", opacity: (sending || aiLoading || !to) ? 0.7 : 1, gap: '6px' }}>
+            <button type="submit" disabled={sending || aiLoading || !hasCommittedRecipient || !recipientsValid} title={!recipientsValid ? "Fix the highlighted recipient addresses first" : undefined} className="btn-primary" style={{ padding: "8px 20px", borderRadius: "0 var(--radius-md) var(--radius-md) 0", opacity: (sending || aiLoading || !hasCommittedRecipient || !recipientsValid) ? 0.7 : 1, gap: '6px' }}>
               <Send size={15} />
               {sending ? "Sending…" : "Send"}
             </button>

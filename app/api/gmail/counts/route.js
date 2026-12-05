@@ -10,7 +10,7 @@ const LABEL_ID = {
   Trash: "TRASH",
   "All Mail": "UNREAD",
 };
-const NO_BADGE = new Set(["Sent", "SMTP Sent"]);
+const NO_BADGE = new Set(["Sent", "SMTP Sent", "Scheduled"]);
 const cache = new Map();
 const TTL_MS = 30 * 1000;
 

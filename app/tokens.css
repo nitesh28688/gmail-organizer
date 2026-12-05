@@ -127,10 +127,12 @@ body.light-mode {
      at 1280-1440px embed/standalone widths. */
   --list-pane-width: 400px;
   /* Fixed inbox row height — must match ROW_HEIGHT in app/inbox/InboxClient.js
-     exactly (the virtual list's spacer math depends on it). The row is taller
-     than the old 72px because quick actions now live in-flow BELOW the
-     snippet (own mini-row) instead of floating over the title band. */
-  --lm-row-height: 104px;
+     exactly (the virtual list's spacer math depends on it). 124px (2026-12-05
+     round 2): the subject may now wrap to TWO lines (+~18px over the 104px
+     one-line-subject height) because quick actions + label pills live in-flow
+     BELOW the snippet. Density trade-off: ~4.2 rows per 520px viewport
+     instead of ~5.0 — the owner asked for fully-visible subjects over density. */
+  --lm-row-height: 124px;
 }
 
 /* Keyboard focus is always visible, in both themes. */

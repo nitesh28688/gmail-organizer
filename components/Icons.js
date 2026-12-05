@@ -112,5 +112,8 @@ export const Lock = (p) => <Svg {...p}><rect x="4" y="10" width="16" height="11"
 export const ArrowRight = (p) => <Svg {...p}><path d="M5 12h14M13 6l6 6-6 6" /></Svg>;
 export const Eye = (p) => <Svg {...p}><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></Svg>;
 export const EyeOff = (p) => <Svg {...p}><path d="M3 3l18 18M10.6 10.7A3 3 0 0 0 14 14M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4M6.2 6.3C3.7 8 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4.5-1" /></Svg>;
+export const Smile = (p) => <Svg {...p}><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5c.8 1.2 2 1.8 3.5 1.8s2.7-.6 3.5-1.8M9 9.5h.01M15 9.5h.01" /></Svg>;
+export const ListOrdered = (p) => <Svg {...p}><path d="M9 6h11M9 12h11M9 18h11M4 4.5 5.5 6 4 7.5M4 10.5h2M4 14l1.5 1.5L4 17v1M4 20h2" /></Svg>;
+export const Quote = (p) => <Svg {...p}><path d="M4 5h16v11H9l-5 4Z" /><path d="M8.5 9v3M12 9v3" /></Svg>;
 export const Spam = ShieldAlert;
 export const ImportantMarker = Important;
