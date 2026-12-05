@@ -65,6 +65,11 @@ export async function GET(request) {
     return htmlResponse(connectFailureHtml("Gmail connect is not configured on this deployment."), 503);
   }
 
+  // Stage-tagged diagnostics (2026-12-05): the generic failure page hid
+  // WHICH step threw. Logs carry stage + Google's own OAuth error strings
+  // (fixed vocab like invalid_grant) with any long/token-shaped value
+  // redacted — never the code, state, or issued tokens.
+  let stage = "token-exchange";
   try {
     const oauth2Client = new google.auth.OAuth2(
       process.env.GOOGLE_CLIENT_ID,
@@ -76,6 +81,7 @@ export async function GET(request) {
       throw new Error("Google returned no usable token");
     }
     oauth2Client.setCredentials(tokens);
+    stage = "profile";
     const profileRes = await google.oauth2({ version: "v2", auth: oauth2Client }).userinfo.get();
     const profile = profileRes.data || {};
     const providerAccountId = String(profile.sub || "");
@@ -84,6 +90,7 @@ export async function GET(request) {
       throw new Error("Google profile did not include an account id and email");
     }
 
+    stage = "conflict-check";
     // providerAccountId is globally unique (@@unique([provider, providerAccountId])),
     // so the conflict check must run unscoped via systemPrisma: tenantPrisma's
     // user predicates would hide a row owned by a different user. Only
@@ -129,6 +136,7 @@ export async function GET(request) {
       impersonating: false,
       source: "embed",
     };
+    stage = "persist";
     await runWithTenant(ctx, async () => {
       // The handshake normally provisioned this derived user already; create
       // it if a link outlived that row so the Account FK always resolves.
@@ -163,9 +171,17 @@ export async function GET(request) {
 
     return htmlResponse(connectSuccessHtml());
   } catch (error) {
-    // Fixed label only: Google/Prisma error text must never be a vector for
-    // echoing a code, state, or token into logs.
-    console.error("Embed connect callback failed");
+    // Stage + sanitized OAuth/Prisma error detail only: Google's error
+    // strings are fixed vocabulary (invalid_grant, invalid_client, ...);
+    // anything long/token-shaped is redacted before it reaches the log, and
+    // the authorization code/state are never part of an error message here.
+    const oauthError = error?.response?.data?.error || error?.response?.data?.error_description || "";
+    const raw = `${error?.code ?? ""} ${oauthError} ${error?.message ?? error?.name ?? ""}`.trim();
+    const safe = raw
+      .replace(/[A-Za-z0-9_\-]{24,}/g, "<long>")
+      .replace(/(code|token|secret|state|password)\s*[:=]\s*\S+/gi, "$1=<redacted>")
+      .slice(0, 240);
+    console.error(`Embed connect callback failed stage=${stage} error=${safe || "unknown"}`);
     return htmlResponse(connectFailureHtml("Connecting Gmail failed. Close this window and try again from Linear Mail."), 500);
   }
 }
