@@ -9,7 +9,7 @@ import {
   signEmbedSession,
   verifyEmbedToken,
 } from "../../../../lib/embed-token.js";
-import { isAllowedParentOrigin } from "../../../../lib/embed-origins.mjs";
+import { resolveEmbedParentOrigin } from "../../../../lib/embed-origins.mjs";
 import {
   DEFAULT_TENANT_CLIENT_ID,
   runWithTenant,
@@ -25,8 +25,11 @@ export async function POST(request) {
   if (!embedSecretConfigured()) {
     return NextResponse.json({ error: "Embed signing key is not configured" }, { status: 503 });
   }
-  const origin = request.headers.get("origin");
-  if (!isAllowedParentOrigin(origin)) {
+  // Browsers never send the embedding parent's origin in `Origin` (forbidden
+  // header — the request carries this app's own origin). The parent origin
+  // arrives in `x-lm-embed-parent-origin`; the raw `Origin` header remains
+  // the fallback for non-browser callers. See lib/embed-origins.mjs.
+  if (!resolveEmbedParentOrigin(request.headers)) {
     return NextResponse.json({ error: "Origin not allowed" }, { status: 403 });
   }
 

@@ -60,7 +60,11 @@ export default function EmbedClient() {
           parentOriginRef.current = event.origin;
           const res = await originalFetch(`${selfOrigin}/api/embed/handshake`, {
             method: "POST",
-            headers: { "Content-Type": "application/json", Origin: event.origin },
+            // `Origin` is a forbidden header — browsers ignore any attempt to
+            // set it and send this frame's own origin instead, which the
+            // route's allowlist then rejects. The parent origin travels in a
+            // custom header the route validates (lib/embed-origins.mjs).
+            headers: { "Content-Type": "application/json", "x-lm-embed-parent-origin": event.origin },
             body: JSON.stringify({ token }),
           });
           if (!res.ok) throw new Error(`handshake ${res.status}`);
