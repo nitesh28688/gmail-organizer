@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { signOut, signIn } from "next-auth/react";
 import {
@@ -33,13 +33,26 @@ const railButtonStyle = {
   transition: `background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard)`,
 };
 
-export default function SidebarClient({ userEmail }) {
+export default function SidebarClient({ userEmail, embedMode = false }) {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const pathname = usePathname();
 
   const currentSpace = searchParams.get("space") || "All Mail";
   const activeAccountId = searchParams.get("account") || "";
-  const isEmbed = searchParams.get("embed") === "1";
+  // Two distinct embed contexts:
+  // - `embedMode` prop (rendered inside app/embed/EmbedClient.js): the sidebar
+  //   is part of the embed — fetch spaces/accounts and navigate within the
+  //   current path (/embed?space=…), hiding standalone-only chrome (sign-out,
+  //   disconnect, add-account, settings, theme) that needs a NextAuth session.
+  // - legacy `?embed=1` URL param on the standalone /inbox page: outer chrome
+  //   stays hidden entirely (unchanged standalone behavior).
+  const inEmbedFrame = embedMode === true;
+  const hideSidebar = !inEmbedFrame && searchParams.get("embed") === "1";
+  // Space/account links are pathname-relative so the same component drives
+  // /inbox standalone and /embed inside the Console iframe (a hardcoded
+  // /inbox href would navigate the frame out of the embed session).
+  const basePath = pathname || "/inbox";
 
   const [accounts, setAccounts] = useState([]);
   const [sessionEmail, setSessionEmail] = useState("");
@@ -58,11 +71,14 @@ export default function SidebarClient({ userEmail }) {
   const themeAppliedRef = useRef(false);
 
   useEffect(() => {
+    // In the embed the parent (Console) owns the theme via postMessage;
+    // reading/writing localStorage here would fight its choice.
+    if (inEmbedFrame) return;
     const stored = localStorage.getItem("theme");
     if (stored === "light" || stored === "dark") {
       queueMicrotask(() => setIsDarkMode(stored !== "light"));
     }
-  }, []);
+  }, [inEmbedFrame]);
 
   useEffect(() => {
     const handleToggle = () => setMobileOpen(o => !o);
@@ -72,6 +88,7 @@ export default function SidebarClient({ userEmail }) {
   }, []);
 
   useEffect(() => {
+    if (inEmbedFrame) return;
     // The inline script in layout.js already applied the stored theme during
     // SSR. With the SSR default of "dark", this effect must not strip
     // light-mode before the state is reconciled in the microtask below.
@@ -86,11 +103,13 @@ export default function SidebarClient({ userEmail }) {
     } else {
       themeAppliedRef.current = true;
     }
-  }, [isDarkMode]);
+  }, [isDarkMode, inEmbedFrame]);
 
-  // Fetch accounts on mount (skipped in embed mode where outer chrome is hidden)
+  // Fetch accounts on mount (skipped only when the sidebar is hidden —
+  // the legacy standalone ?embed=1 case; in the embed frame the patched
+  // fetch carries the embed session, so these work there too)
   useEffect(() => {
-    if (isEmbed) return;
+    if (hideSidebar) return;
     const fetchAccounts = async () => {
       const res = await fetch("/api/gmail/accounts");
       const data = await res.json();
@@ -98,16 +117,16 @@ export default function SidebarClient({ userEmail }) {
       if (data.accounts && data.accounts.length > 0) {
         setAccounts(data.accounts);
         if (!activeAccountId) {
-          router.replace(`?account=${data.accounts[0].id}`);
+          router.replace(`${basePath}?account=${data.accounts[0].id}`);
         }
       }
     };
     fetchAccounts();
-  }, [activeAccountId, isEmbed, router]);
+  }, [activeAccountId, hideSidebar, router, basePath]);
 
   // Fetch spaces and contacts when account changes
   useEffect(() => {
-    if (isEmbed || !activeAccountId) return;
+    if (hideSidebar || !activeAccountId) return;
     const fetchSpaces = async () => {
       const res = await fetch(`/api/gmail/spaces?accountId=${activeAccountId}`);
       const data = await res.json();
@@ -120,7 +139,7 @@ export default function SidebarClient({ userEmail }) {
     };
     fetchSpaces();
     fetchContacts();
-  }, [activeAccountId, isEmbed]);
+  }, [activeAccountId, hideSidebar]);
 
   const fetchCounts = useCallback(async (fresh = false) => {
     if (!activeAccountId || spaces.length === 0) return;
@@ -154,7 +173,8 @@ export default function SidebarClient({ userEmail }) {
 
   const handleAccountChange = (e) => {
     setShowAddAccountConfirm(false);
-    router.push(`?account=${e.target.value}`);
+    setMobileOpen(false);
+    router.push(`${basePath}?account=${e.target.value}`);
   };
 
   const toggle = (e, name) => {
@@ -175,7 +195,7 @@ export default function SidebarClient({ userEmail }) {
       signOut();
     } else {
       const next = accounts.find(a => a.id !== activeAccountId);
-      router.replace(next ? `?account=${next.id}` : "?");
+      router.replace(next ? `${basePath}?account=${next.id}` : basePath);
       router.refresh();
     }
   };
@@ -223,7 +243,8 @@ export default function SidebarClient({ userEmail }) {
             </button>
           )}
           <Link
-            href={`/inbox?space=${encodeURIComponent(space.name)}&account=${activeAccountId}${space.labelId ? `&labelId=${space.labelId}` : ''}`}
+            href={`${basePath}?space=${encodeURIComponent(space.name)}&account=${activeAccountId}${space.labelId ? `&labelId=${space.labelId}` : ''}`}
+            onClick={() => setMobileOpen(false)}
             style={{
               flex: 1,
               minWidth: 0,
@@ -284,7 +305,7 @@ export default function SidebarClient({ userEmail }) {
     );
   };
 
-  if (isEmbed) return null;
+  if (hideSidebar) return null;
 
   return (
     <>
@@ -305,6 +326,7 @@ export default function SidebarClient({ userEmail }) {
         flexDirection: 'column',
         gap: '10px'
       }}>
+        {!inEmbedFrame && (
         <div style={{ padding: '0 8px', height: '28px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <BrandMark size={26} />
@@ -321,6 +343,7 @@ export default function SidebarClient({ userEmail }) {
             {isDarkMode ? <Sun size={16} /> : <Moon size={16} />}
           </button>
         </div>
+        )}
 
         {accounts.length > 0 && (
           <div style={{ padding: '0 8px', position: 'relative', flexShrink: 0 }}>
@@ -369,7 +392,7 @@ export default function SidebarClient({ userEmail }) {
                 </span>
               </div>
             </div>
-            {showAddAccountConfirm && (
+            {!inEmbedFrame && showAddAccountConfirm && (
               <div role="region" aria-label="Add account confirmation" style={{ marginTop: '6px', padding: '10px', borderRadius: 'var(--radius-sm)', background: 'var(--surface-raised)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-sm)' }}>
                 <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.45, marginBottom: '8px' }}>
                   Adding a Google account links it to this Linear Mail profile, so all linked mailboxes appear together. It does not sign you into a different profile.
@@ -396,6 +419,9 @@ export default function SidebarClient({ userEmail }) {
           </div>
         )}
 
+        {/* In the embed with zero linked accounts the Connect-your-Gmail
+            panel in InboxClient is primary — no Compose into a void. */}
+        {(!inEmbedFrame || accounts.length > 0) && (
         <button
           className="btn-primary"
           onClick={() => window.dispatchEvent(new Event("openCompose"))}
@@ -404,6 +430,7 @@ export default function SidebarClient({ userEmail }) {
           <PencilSquare size={15} />
           Compose
         </button>
+        )}
 
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-y pinch-zoom', borderTop: '1px solid var(--glass-border)', paddingTop: '8px' }}>
           <nav style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
@@ -411,6 +438,10 @@ export default function SidebarClient({ userEmail }) {
           </nav>
         </div>
 
+        {/* Standalone-only rail: add-account / disconnect / sign-out / settings
+            need a NextAuth session (and disconnect is a write). Hidden in the
+            embed frame; the Console chrome owns session actions there. */}
+        {!inEmbedFrame && (
         <div style={{ marginTop: 'auto', flexShrink: 0, borderTop: '1px solid var(--glass-border)', padding: '8px 4px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '2px' }}>
           <button
             type="button"
@@ -456,6 +487,7 @@ export default function SidebarClient({ userEmail }) {
             <Settings size={16} />
           </Link>
         </div>
+        )}
       </aside>
     </>
   );

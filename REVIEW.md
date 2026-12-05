@@ -322,6 +322,21 @@ A manual `docker compose up --force-recreate` while a Linear Cloud service deplo
 
 ---
 
+## 4L. Embed folder/sidebar navigation restored (2026-12-05)
+
+**Measured problem (owner screenshot, live):** the embedded mail panel had no sidebar at all — only the message list + reader showed, so Sent / Trash / Spam / Starred / SMTP Sent and the filtered inboxes (Categories `Organizer/*`, domain subspaces) were unreachable inside the iframe. Root cause is composition, not styling: the standalone sidebar is rendered by `app/inbox/layout.js` around `<InboxClient/>`, while `app/embed/EmbedClient.js` rendered `<InboxClient/>` bare; `SidebarClient` additionally returned `null` and skipped all its fetches when `?embed=1`, and its space links were hardcoded to `/inbox?...` (which would navigate the frame out of the embed session — standalone `/inbox` requires a NextAuth session and redirects).
+
+**Fix (minimal reuse, no forked navigation):**
+- `app/embed/EmbedClient.js`: after the handshake (`ready`), renders the standalone composition — `<SidebarClient embedMode/>` + `<main><InboxClient openConnectPopup/></main>` in a flex row under the existing `100dvh` + overscroll-containment shell. Mounting only post-handshake means the sidebar's first fetches already carry `x-lm-embed-session` via the patched fetch. Handshake/two-ready flow, connect-popup reload, height messages and scroll containment are unchanged.
+- `app/inbox/SidebarClient.js`: new optional `embedMode` prop. In the embed frame it fetches accounts/spaces/contacts/counts normally (all four routes resolve through `withTenantSession`, which accepts the embed header — **no server endpoint changed**), builds space/account URLs from `usePathname()` (`/embed?space=…&account=…`, `labelId` preserved) so selecting a space drives `InboxClient`'s existing `useSearchParams` state exactly as standalone, closes the mobile drawer on navigate (`toggleSidebar` + `.mobile-drawer` unchanged), and hides standalone-only chrome that needs a NextAuth session (brand/theme header — the parent owns embed theme via postMessage — add-account, disconnect, sign-out, settings) plus Compose in the zero-accounts embed state so the §4K connect panel stays primary. The legacy standalone `?embed=1` hide behavior and the standalone layout (no `embedMode` passed) are unchanged.
+- Impersonation read-only is preserved server-side (`tenantPrisma` write block, `readOnlyGmail`, disconnect route 403) and now also by construction in the embed (no write actions in the sidebar rail).
+
+**Verification (measured 2026-12-05):** `node --test tests/*.test.mjs` **56/56 pass** (8 new pins in `tests/embed-sidebar.test.mjs`: embed composition + post-handshake mount, no self-hide/fetch-skip in embed frame, pathname-relative space/account wiring, mobile drawer event, connect empty-state guard, standalone-only actions hidden + disconnect 403 pin, all four sidebar endpoints embed-session compatible, standalone layout unchanged); `npm run lint` **0 errors / 6 warnings** (unchanged baseline); `NEXTAUTH_URL=https://mail.linearventures.in npx next build` **passes** (`/embed` dynamic route present).
+
+**Limits:** not click-verified end-to-end — that needs a live Console iframe with a real embed token + mailbox (token minting lives in the Console repo), which this session did not have credentials to exercise. Verified by source/behavior pins + build; the deploy bundle was curled post-push for sidebar markers (see session report). Selecting a space/account in the embed is a Next soft navigation on `/embed`, so `EmbedClient` state (handshake session, patched fetch) is preserved by construction; a hard frame reload re-runs the parent handshake as before.
+
+---
+
 ## 5. Decisions still needed from the owner
 
 1. ~~SMTP provider for third-party aliases~~ **Decided 2026-12-04: Amazon SES (§4J / authoritative plan §6A); §4E/§4F are history.** Remaining: which account+alias pairs move to it, and the execution go in item 6.

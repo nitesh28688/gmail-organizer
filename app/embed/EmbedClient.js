@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import InboxClient from "../inbox/InboxClient";
+import SidebarClient from "../inbox/SidebarClient";
 import { EMBED_PARENT_ORIGINS, isAllowedParentOrigin } from "../../lib/embed-origins.mjs";
 
 export default function EmbedClient() {
@@ -127,8 +128,31 @@ export default function EmbedClient() {
     // dvh (not vh) so mobile browser chrome collapsing doesn't strand the
     // bottom of the app; overscroll containment keeps a swipe at a pane
     // boundary from chaining into the embedding Console page.
-    <div data-embed="1" style={{ height: "100dvh", width: "100%", overflow: "hidden", overscrollBehavior: "contain" }}>
-      <InboxClient openConnectPopup={openConnectPopup} />
+    // Same composition as the standalone inbox layout (app/inbox/layout.js):
+    // SidebarClient + main, so spaces/accounts/drawer navigation exists inside
+    // the iframe. Both clients mount only after the handshake (ready), so the
+    // sidebar's fetches carry the embed session header from the first request.
+    // Navigation stays on this /embed path: SidebarClient builds its
+    // space/account URLs from the current pathname, and InboxClient reads
+    // ?space=/?account= from useSearchParams exactly as standalone.
+    <div data-embed="1" style={{ height: "100dvh", width: "100%", overflow: "hidden", overscrollBehavior: "contain", display: "flex" }}>
+      <Suspense fallback={
+        <div role="status" aria-live="polite" className="mobile-drawer" style={{ height: "100%", background: "var(--bg-surface)", padding: "24px 16px" }}>
+          <span className="sr-only">Loading navigation…</span>
+          <div aria-hidden="true" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <div className="skeleton-box" style={{ height: "24px", width: "60%", marginBottom: "8px" }} />
+            <div className="skeleton-box" style={{ height: "36px", width: "100%" }} />
+            {[...Array(6)].map((_, i) => (
+              <div key={i} className="skeleton-box" style={{ height: "16px", width: `${70 - i * 6}%` }} />
+            ))}
+          </div>
+        </div>
+      }>
+        <SidebarClient embedMode />
+      </Suspense>
+      <main style={{ flex: 1, minWidth: 0, overflow: "hidden", position: "relative" }}>
+        <InboxClient openConnectPopup={openConnectPopup} />
+      </main>
     </div>
   );
 }
