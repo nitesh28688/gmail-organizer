@@ -188,6 +188,6 @@ test("connect/callback pins: state verified + nonce consumed, googleapis exchang
   assert.match(src, /provider: "google"/);
   // Errors are logged as a fixed label only — never the error object/message,
   // which could carry a code or token echo from an upstream provider.
-  assert.match(src, /console\.error\("Embed connect callback failed"\)/);
+  assert.match(src, /console\.error\(`Embed connect callback failed stage=/);
   assert.doesNotMatch(src, /console\.(log|error|warn)\([^)]*(tokens|code|state|error\?\.message)/);
 });
