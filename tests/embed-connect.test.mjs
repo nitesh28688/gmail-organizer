@@ -183,6 +183,11 @@ test("connect/callback pins: state verified + nonce consumed, googleapis exchang
   assert.match(src, /google\.auth\.OAuth2/);
   assert.match(src, /getToken\(code\)/);
   assert.match(src, /userinfo\.get\(\)/);
+  // Google v2 userinfo ids the account as `id`, not OIDC `sub` — the
+  // callback must accept both, with id_token claims as fallback
+  // (measured live: stage=profile threw on every connect).
+  assert.match(src, /profile\.id/);
+  assert.match(src, /idTokenClaims\.sub/);
   assert.match(src, /providerAccountId/);
   assert.match(src, /This Gmail is connected to another Linear Mail account/);
   assert.match(src, /provider: "google"/);

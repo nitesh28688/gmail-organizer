@@ -84,8 +84,20 @@ export async function GET(request) {
     stage = "profile";
     const profileRes = await google.oauth2({ version: "v2", auth: oauth2Client }).userinfo.get();
     const profile = profileRes.data || {};
-    const providerAccountId = String(profile.sub || "");
-    const gmailAddress = String(profile.email || "").toLowerCase();
+    // Google's v2 userinfo returns the account id as `id`, not OIDC's `sub`
+    // (measured 2026-12-05: stage=profile threw on every connect). The
+    // id_token claims from the token response itself are the fallback —
+    // they arrived directly from Google's token endpoint over TLS.
+    let idTokenClaims = {};
+    if (tokens.id_token) {
+      try {
+        idTokenClaims = JSON.parse(Buffer.from(tokens.id_token.split(".")[1] || "", "base64url").toString("utf8"));
+      } catch {
+        idTokenClaims = {};
+      }
+    }
+    const providerAccountId = String(profile.sub || profile.id || idTokenClaims.sub || "");
+    const gmailAddress = String(profile.email || idTokenClaims.email || "").toLowerCase();
     if (!providerAccountId || !gmailAddress) {
       throw new Error("Google profile did not include an account id and email");
     }
