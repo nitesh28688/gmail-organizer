@@ -102,19 +102,19 @@ export async function GET(request) {
       throw new Error("Google profile did not include an account id and email");
     }
 
-    stage = "conflict-check";
-    // providerAccountId is globally unique (@@unique([provider, providerAccountId])),
-    // so the conflict check must run unscoped via systemPrisma: tenantPrisma's
-    // user predicates would hide a row owned by a different user. Only
-    // ownership ids are read here; nothing about the other user is exposed.
+    stage = "existing-check";
+    // Uniqueness is per tenant (@@unique([tenantId, provider,
+    // providerAccountId])): the same Google account may already be linked
+    // under another profile (e.g. the owner's standalone Linear Mail).
+    // That is NOT a conflict — the popup just proved control of this
+    // Google account, and owner policy (2026-12-05) is multiple sessions:
+    // linking here must not sign out or block the other place. We only
+    // look up THIS derived user's row (to refresh its tokens on re-link);
+    // another tenant's row is never read for ownership, moved, or updated.
     const existing = await systemPrisma.account.findFirst({
-      where: { provider: "google", providerAccountId },
-      select: { id: true, userId: true, tenantId: true },
+      where: { provider: "google", providerAccountId, tenantId: payload.tenantId, userId: payload.userId },
+      select: { id: true },
     });
-    if (existing && (existing.userId !== payload.userId || existing.tenantId !== payload.tenantId)) {
-      // Never steal a Gmail already linked to another Linear Mail user.
-      return htmlResponse(connectFailureHtml("This Gmail is connected to another Linear Mail account"), 409);
-    }
 
     const expiresAt = tokens.expiry_date
       ? Math.floor(tokens.expiry_date / 1000)

@@ -176,7 +176,7 @@ test("connect/start pins: embed-session-only + non-impersonating, link state min
   assert.doesNotMatch(src, /console\.log/);
 });
 
-test("connect/callback pins: state verified + nonce consumed, googleapis exchange, conflict never steals, no token logging", () => {
+test("connect/callback pins: state verified + nonce consumed, googleapis exchange, per-tenant link coexists, no token logging", () => {
   const src = read("app/api/embed/connect/callback/route.js");
   assert.match(src, /verifyEmbedConnectState\(state\)/);
   assert.match(src, /consumeNonce\(payload\.nonce, payload\.exp \* 1000\)/);
@@ -189,7 +189,13 @@ test("connect/callback pins: state verified + nonce consumed, googleapis exchang
   assert.match(src, /profile\.id/);
   assert.match(src, /idTokenClaims\.sub/);
   assert.match(src, /providerAccountId/);
-  assert.match(src, /This Gmail is connected to another Linear Mail account/);
+  // Multiple sessions (owner policy 2026-12-05): a Gmail linked under
+  // another profile is NOT a conflict — the lookup is scoped to THIS
+  // derived tenant+user (refresh own row) and a fresh per-tenant row is
+  // created otherwise. The other profile's row is never moved/stolen.
+  assert.match(src, /tenantId: payload\.tenantId, userId: payload\.userId/);
+  assert.doesNotMatch(src, /connected to another Linear Mail account/);
+  assert.match(read("prisma/schema.prisma"), /@@unique\(\[tenantId, provider, providerAccountId\]\)/);
   assert.match(src, /provider: "google"/);
   // Errors are logged as a fixed label only — never the error object/message,
   // which could carry a code or token echo from an upstream provider.

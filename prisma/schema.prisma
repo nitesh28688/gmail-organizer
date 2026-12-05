@@ -67,7 +67,12 @@ model Account {
   tenant Tenant @relation(fields: [tenantId], references: [id])
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([provider, providerAccountId])
+  // Per-tenant uniqueness (2026-12-05): the same Google account may be
+  // linked in more than one profile (standalone Linear Mail + a Console
+  // embed derived user). Owner policy: multiple sessions allowed —
+  // linking in one place must not sign out or block the other. Each
+  // tenant's row carries its own tokens from its own consent flow.
+  @@unique([tenantId, provider, providerAccountId])
   @@index([tenantId])
   @@index([userId])
   @@index([tenantId, userId])
