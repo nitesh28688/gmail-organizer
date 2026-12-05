@@ -51,10 +51,22 @@ trusted. Scheduled sends resolve the identity at execution time.
 
 The credential still authenticates at `smtp.gmail.com`, so custom `From:` works
 today only while Gmail Send-as verification exists. **Not fully migrated** —
-see `REVIEW.md` §4E: owner decided 2026-12-01 to use **Resend first** for our
-two domains with **OCI Email Delivery as fallback**; §4F covers the separate
-Linear Console SMTP exposure. Mail policy stays in the authoritative migration
-plan; no signup, DNS or send is authorised by this note.
+owner decision 2026-12-04 makes **Amazon SES** (one central account, à la carte,
+SES Tenants) the default outbound relay for Linear Mail and Linear Console,
+superseding the 2026-12-01 Resend-first / OCI-fallback decision as the default.
+Authority: `GMAIL-SEND-AS-2027-MIGRATION-PLAN.md` §6A; decision record
+`REVIEW.md` §4J (§4E/§4F remain the history; §4F covers the separate Console
+exposure). No signup, DNS/CNAME or send is authorised by this note.
+
+**SES platform path (code-complete, flag off — 2026-12-05):** an `SMTP` alias with
+**no credential of its own** sends via the platform Amazon SES credential from server
+env (`SES_SMTP_HOST`, `SES_SMTP_PORT`, `SES_SMTP_SECURE`, `SES_SMTP_USER`,
+`SES_SMTP_PASS` — names only, values live in the box `.env`). `sendViaSmtp()` injects
+`X-SES-TENANT` + `X-SES-CONFIGURATION-SET` per tenant into the raw MIME. Aliases with
+their own encrypted credential are unchanged, and Google-hosted `@gmail.com`
+identities stay on the Gmail API path (SES can never send as gmail.com). The path is
+OFF until the env vars are provisioned; existing aliases can be re-linked without
+delete/re-add via `PATCH /api/gmail/alias` + Settings → Identities & SMTP.
 
 ## Dev
 

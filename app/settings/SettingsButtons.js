@@ -253,6 +253,11 @@ export default function SettingsButtons() {
   const [smtpStatus, setSmtpStatus] = useState("Save SMTP credential");
   const [aliases, setAliases] = useState([]);
   const [aliasError, setAliasError] = useState("");
+  const [sesPlatformConfigured, setSesPlatformConfigured] = useState(false);
+  const [editingAliasId, setEditingAliasId] = useState("");
+  const [relinkMode, setRelinkMode] = useState("SES"); // GMAIL_HOSTED | SMTP | SES
+  const [relinkCredentialId, setRelinkCredentialId] = useState("");
+  const [relinkStatus, setRelinkStatus] = useState("");
 
   // Labels & tags — these are Gmail labels, not Linear Mail metadata.
   const [labels, setLabels] = useState([]);
@@ -269,6 +274,7 @@ export default function SettingsButtons() {
       const data = await res.json();
       setAliases(data.aliases || []);
       setAliasError(data.importError || "");
+      setSesPlatformConfigured(Boolean(data.sesPlatformConfigured));
     } catch {
       setAliasError("Could not load aliases");
     }
@@ -299,6 +305,7 @@ export default function SettingsButtons() {
         if (!live) return;
         setAliases(d.aliases || []);
         setAliasError(d.importError || "");
+        setSesPlatformConfigured(Boolean(d.sesPlatformConfigured));
       })
       .catch(() => { if (live) setAliasError("Could not load aliases"); });
     return () => { live = false; };
@@ -545,7 +552,7 @@ export default function SettingsButtons() {
     try {
       const res = await fetch("/api/gmail/alias", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId: aliasAccountId, email: aliasEmail, displayName: aliasName, type: aliasType, smtpCredentialId: aliasType === "SMTP" ? aliasCredentialId : null })
+        body: JSON.stringify({ accountId: aliasAccountId, email: aliasEmail, displayName: aliasName, type: aliasType === "SES" ? "SMTP" : aliasType, smtpCredentialId: aliasType === "SMTP" ? aliasCredentialId : null })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed");
@@ -556,6 +563,28 @@ export default function SettingsButtons() {
     } catch (e) {
       setAliasStatus(`Error: ${e.message}`);
       setTimeout(() => setAliasStatus("Add Alias"), 4000);
+    }
+  };
+
+  const handleRelinkAlias = async (alias) => {
+    setRelinkStatus("Saving…");
+    try {
+      const res = await fetch("/api/gmail/alias", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          aliasId: alias.id,
+          type: relinkMode === "SES" ? "SMTP" : relinkMode,
+          smtpCredentialId: relinkMode === "SMTP" ? relinkCredentialId || null : null,
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed");
+      setRelinkStatus("Saved — send path updated");
+      setEditingAliasId("");
+      loadAliases(aliasAccountId);
+      setTimeout(() => setRelinkStatus(""), 4000);
+    } catch (e) {
+      setRelinkStatus(`Error: ${e.message}`);
     }
   };
 
@@ -979,7 +1008,7 @@ export default function SettingsButtons() {
       <section className="glass-panel" style={{ padding: '32px' }}>
         <h3 style={{ fontSize: '1.4rem', marginBottom: '6px' }}>From identities & SMTP</h3>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.95rem' }}>
-          Aliases are stored by Linear Mail, not in Gmail Send-as (which Google retires in January 2027). Gmail-hosted aliases send through the Gmail API; domain aliases need an SMTP credential. From identities are sender addresses only — they do not create Gmail labels; manage those in <a href="#labels-and-tags" style={{ color: 'var(--accent)' }}>Labels &amp; tags</a>.
+          Aliases are stored by Linear Mail, not in Gmail Send-as (which Google retires in January 2027). Gmail-hosted aliases send through the Gmail API; domain aliases use an SMTP credential or the Amazon SES platform path. From identities are sender addresses only — they do not create Gmail labels; manage those in <a href="#labels-and-tags" style={{ color: 'var(--accent)' }}>Labels &amp; tags</a>.
         </p>
         <form onSubmit={handleAddAlias} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '480px' }}>
           <div>
@@ -1000,8 +1029,14 @@ export default function SettingsButtons() {
             <label htmlFor="alias-type" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Send through</label>
             <select id="alias-type" value={aliasType} onChange={e => setAliasType(e.target.value)} style={inputStyle}>
               <option value="GMAIL_HOSTED">Google-hosted Gmail identity</option>
-              <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (SMTP)</option>
+              <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (SMTP credential)</option>
+              <option value="SES">Amazon SES platform (custom domains)</option>
             </select>
+            {aliasType === "SES" && (
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                Uses the server-held SES credential — custom-domain addresses only, never a Gmail address. Sends work only after the server is provisioned for SES{sesPlatformConfigured ? " (provisioned)" : " (not provisioned yet)"}.
+              </p>
+            )}
           </div>
           {aliasType === "SMTP" && (
             <div>
@@ -1124,12 +1159,49 @@ export default function SettingsButtons() {
             <h4 style={{ fontSize: '0.9rem', marginBottom: '8px', color: 'var(--text-secondary)' }}>Current From identities</h4>
             <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {aliases.map(a => (
-                <li key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', border: '1px solid var(--glass-border)', borderRadius: '8px', fontSize: '0.9rem' }}>
+                <li key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '8px 12px', border: '1px solid var(--glass-border)', borderRadius: '8px', fontSize: '0.9rem' }}>
                   <span>{a.displayName ? `${a.displayName} — ` : ''}{a.email}</span>
-                  <span style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{a.type === 'SMTP' ? 'SMTP' : 'Google'}</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{a.type === 'SMTP' ? (a.smtpCredentialId ? 'SMTP' : 'SES') : 'Google'}</span>
+                    <button type="button" onClick={() => {
+                      setEditingAliasId(a.id);
+                      setRelinkMode(a.type === 'GMAIL_HOSTED' ? 'GMAIL_HOSTED' : a.smtpCredentialId ? 'SMTP' : 'SES');
+                      setRelinkCredentialId(a.smtpCredentialId || "");
+                      setRelinkStatus("");
+                    }} style={{ fontSize: '0.78rem', padding: '4px 10px', borderRadius: '6px', border: '1px solid var(--glass-border)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}>Send via…</button>
+                  </span>
                 </li>
               ))}
             </ul>
+            {editingAliasId && (() => {
+              const alias = aliases.find(a => a.id === editingAliasId);
+              if (!alias) return null;
+              return (
+                <div style={{ marginTop: '12px', padding: '12px', border: '1px solid var(--glass-border)', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '480px' }}>
+                  <div style={{ fontSize: '0.9rem' }}>Send <strong>{alias.email}</strong> through</div>
+                  <select id="relink-mode" value={relinkMode} onChange={e => setRelinkMode(e.target.value)} style={inputStyle} aria-label="Send through">
+                    <option value="GMAIL_HOSTED">Google-hosted Gmail identity</option>
+                    <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (SMTP credential)</option>
+                    <option value="SES">Amazon SES platform (custom domains)</option>
+                  </select>
+                  {relinkMode === "SMTP" && (
+                    <select id="relink-credential" value={relinkCredentialId} onChange={e => setRelinkCredentialId(e.target.value)} style={inputStyle} aria-label="SMTP credential">
+                      {credentials.map(c => <option key={c.id} value={c.id}>{c.label} — {c.host}:{c.port}</option>)}
+                    </select>
+                  )}
+                  {relinkMode === "SES" && (
+                    <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: 0 }}>
+                      Uses the server-held SES credential{sesPlatformConfigured ? " (provisioned)" : " — not provisioned on the server yet, sends will fail until it is"}. Custom-domain addresses only.
+                    </p>
+                  )}
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <button type="button" className="btn-primary" onClick={() => handleRelinkAlias(alias)} disabled={relinkStatus === "Saving…" || (relinkMode === "SMTP" && !relinkCredentialId)} style={{ padding: '8px 16px' }}>Save</button>
+                    <button type="button" onClick={() => { setEditingAliasId(""); setRelinkStatus(""); }} style={{ fontSize: '0.85rem', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--glass-border)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}>Cancel</button>
+                    {relinkStatus && <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{relinkStatus}</span>}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </section>

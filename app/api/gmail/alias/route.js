@@ -1,5 +1,6 @@
 import { isReadOnlyError, tenantPrisma as prisma, withTenantSession } from "../../../../lib/tenant.js";
 import { syncSendAsAliases } from "../../../../lib/gmail.js";
+import { getPlatformSesConfig, isGoogleHostedAddress } from "../../../../lib/ses-smtp.js";
 import { NextResponse } from "next/server";
 
 const EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
@@ -18,6 +19,9 @@ function publicAlias(alias) {
     displayName: alias.displayName,
     replyToAddress: alias.replyToAddress,
     type: alias.type,
+    // An SMTP alias with no credential of its own sends via the platform
+    // Amazon SES credential from the server environment.
+    via: alias.type === "SMTP" && !alias.smtpCredentialId ? "SES_PLATFORM" : alias.type,
     verificationStatus: alias.verificationStatus,
     active: alias.active,
     smtpCredentialId: alias.smtpCredentialId,
@@ -55,7 +59,7 @@ export async function GET(request) {
         where: { userId: session.user.id, accountId, active: true },
         orderBy: { createdAt: "asc" },
       });
-      return NextResponse.json({ aliases: aliases.map(publicAlias), importError });
+      return NextResponse.json({ aliases: aliases.map(publicAlias), importError, sesPlatformConfigured: Boolean(getPlatformSesConfig()) });
     } catch (error) {
       console.error("Get Aliases Error:", error?.message || "unknown error");
       return NextResponse.json({ error: "Failed to load aliases" }, { status: 500 });
@@ -75,6 +79,12 @@ export async function POST(request) {
       }
       if (!(await ownedAccount(session.user.id, accountId))) {
         return NextResponse.json({ error: "Account not found" }, { status: 404 });
+      }
+
+      // Platform SES (SMTP with no own credential) can never send as a
+      // Google-hosted address — those stay on the Gmail API path.
+      if (type === "SMTP" && !smtpCredentialId && isGoogleHostedAddress(email)) {
+        return NextResponse.json({ error: "Google-hosted Gmail addresses must use the Google-hosted Gmail path, not SES SMTP" }, { status: 400 });
       }
 
       if (smtpCredentialId) {
@@ -108,6 +118,71 @@ export async function POST(request) {
       }
       console.error("Add Alias Error:", error?.message || "unknown error");
       return NextResponse.json({ error: "Failed to save alias" }, { status: 500 });
+    }
+  });
+}
+
+/**
+ * Re-link an existing alias: switch its send path between Google-hosted,
+ * an owned SMTP credential, or the platform Amazon SES credential
+ * (SMTP type with smtpCredentialId omitted/null).
+ */
+export async function PATCH(request) {
+  return withTenantSession(async (session) => {
+    try {
+      const { aliasId, type, smtpCredentialId = null, displayName, active } = await request.json();
+      if (!aliasId) return NextResponse.json({ error: "aliasId is required" }, { status: 400 });
+      if (type !== undefined && !["GMAIL_HOSTED", "SMTP"].includes(type)) {
+        return NextResponse.json({ error: "Invalid alias type" }, { status: 400 });
+      }
+      if (displayName !== undefined && /[\r\n]/.test(String(displayName || ""))) {
+        return NextResponse.json({ error: "Invalid characters in displayName" }, { status: 400 });
+      }
+
+      const existing = await prisma.alias.findFirst({
+        where: { id: aliasId, userId: session.user.id },
+        select: { id: true, accountId: true, sendAsEmail: true, type: true },
+      });
+      if (!existing) return NextResponse.json({ error: "Alias not found" }, { status: 404 });
+
+      const routeTouched = type !== undefined || smtpCredentialId !== null;
+      const effectiveType = type ?? existing.type;
+      if (routeTouched && effectiveType === "SMTP" && !smtpCredentialId && isGoogleHostedAddress(existing.sendAsEmail)) {
+        return NextResponse.json({ error: "Google-hosted Gmail addresses must use the Google-hosted Gmail path, not SES SMTP" }, { status: 400 });
+      }
+
+      if (routeTouched && effectiveType === "SMTP" && smtpCredentialId) {
+        const credential = await prisma.smtpCredential.findFirst({
+          where: {
+            id: smtpCredentialId,
+            userId: session.user.id,
+            ...(existing.accountId ? { accountId: existing.accountId } : {}),
+            revokedAt: null,
+          },
+          select: { id: true },
+        });
+        if (!credential) return NextResponse.json({ error: "SMTP credential not found" }, { status: 404 });
+      }
+
+      const data = {};
+      if (type !== undefined) data.type = type;
+      if (routeTouched) {
+        data.smtpCredentialId = effectiveType === "SMTP" ? smtpCredentialId : null;
+      }
+      if (displayName !== undefined) data.displayName = displayName || null;
+      if (active !== undefined) data.active = Boolean(active);
+      if (Object.keys(data).length === 0) {
+        return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+      }
+
+      const alias = await prisma.alias.update({ where: { id: existing.id }, data });
+      return NextResponse.json({ success: true, alias: publicAlias(alias) });
+    } catch (error) {
+      if (isReadOnlyError(error)) {
+        return NextResponse.json({ error: "Read-only session" }, { status: 403 });
+      }
+      console.error("Update Alias Error:", error?.message || "unknown error");
+      return NextResponse.json({ error: "Failed to update alias" }, { status: 500 });
     }
   });
 }
