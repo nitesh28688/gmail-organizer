@@ -122,7 +122,15 @@ body.light-mode {
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   --sidebar-width: 240px;
-  --list-pane-width: 450px;
+  /* List pane: 400px at roomy widths; globals.css steps this down at
+     intermediate widths (360/330/310px) so the reader pane is not squeezed
+     at 1280-1440px embed/standalone widths. */
+  --list-pane-width: 400px;
+  /* Fixed inbox row height — must match ROW_HEIGHT in app/inbox/InboxClient.js
+     exactly (the virtual list's spacer math depends on it). The row is taller
+     than the old 72px because quick actions now live in-flow BELOW the
+     snippet (own mini-row) instead of floating over the title band. */
+  --lm-row-height: 104px;
 }
 
 /* Keyboard focus is always visible, in both themes. */

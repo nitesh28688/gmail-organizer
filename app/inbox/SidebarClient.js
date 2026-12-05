@@ -55,7 +55,6 @@ export default function SidebarClient({ userEmail, embedMode = false }) {
   const basePath = pathname || "/inbox";
 
   const [accounts, setAccounts] = useState([]);
-  const [sessionEmail, setSessionEmail] = useState("");
   const [spaces, setSpaces] = useState([]);
   const [contacts, setContacts] = useState([]);
 
@@ -113,7 +112,6 @@ export default function SidebarClient({ userEmail, embedMode = false }) {
     const fetchAccounts = async () => {
       const res = await fetch("/api/gmail/accounts");
       const data = await res.json();
-      setSessionEmail(data.sessionEmail || "");
       if (data.accounts && data.accounts.length > 0) {
         setAccounts(data.accounts);
         if (!activeAccountId) {
@@ -354,6 +352,8 @@ export default function SidebarClient({ userEmail, embedMode = false }) {
                   id="account-select"
                   value={activeAccountId}
                   onChange={handleAccountChange}
+                  title={accounts.find((a) => a.id === activeAccountId)?.email || ""}
+                  aria-label="Account"
                   style={{
                     width: '100%',
                     height: '36px',
@@ -377,10 +377,11 @@ export default function SidebarClient({ userEmail, embedMode = false }) {
                   onMouseOut={(e) => { e.target.style.borderColor = 'var(--glass-border)'; e.target.style.background = 'var(--glass-bg)' }}
                 >
                   {accounts.map(acc => {
-                    const isSession = sessionEmail && acc.email.toLowerCase() === sessionEmail.toLowerCase();
-                    const label = acc.email === "Unknown Account"
-                      ? "Address unavailable — reconnect account"
-                      : `${acc.email}${isSession ? " (signed in)" : " (linked mailbox)"}`;
+                    // Option text is the bare address (owner 2026-12-05: the
+                    // "… (signed in)" / "… (linked mailbox)" suffixes pushed
+                    // the visible part into truncation at sidebar width).
+                    // The full address is on the select's title above.
+                    const label = acc.email === "Unknown Account" ? "Address unavailable" : acc.email;
                     return (
                       <option key={acc.id} value={acc.id} style={{ background: 'var(--bg-color)', color: 'var(--text-primary)' }}>{label}</option>
                     );

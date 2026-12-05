@@ -20,7 +20,11 @@ const CACHE_MAX_ENTRIES = 24;
 const MAX_AUTO_RETRIES = 3;
 const MAX_RETRY_DELAY_MS = 15_000;
 const LABEL_CHIP_LIMIT = 2;
-const ROW_HEIGHT = 72;
+// Fixed row height — must match --lm-row-height in app/tokens.css + the
+// .email-row height in globals.css exactly (virtual-list spacer math).
+// 104px = row padding (12) + participant/subject/snippet lines + the
+// in-flow quick-action mini-row below the snippet (owner 2026-12-05).
+const ROW_HEIGHT = 104;
 const OVERSCAN = 6;
 
 // key -> { at, emails }. Bounded and expiring: a stale list must never survive
@@ -1985,9 +1989,9 @@ export default function InboxPage({ openConnectPopup } = {}) {
           flexDirection: "column",
         }}
       >
-        <div style={{ padding: "16px", borderBottom: "1px solid var(--glass-border)", background: "var(--glass-bg)", position: "sticky", top: 0, zIndex: 10 }}>
-          <form onSubmit={handleSearch} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+        <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--glass-border)", background: "var(--glass-bg)", position: "sticky", top: 0, zIndex: 10 }}>
+          <form onSubmit={handleSearch} style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
               <button
                 type="button"
                 className="mobile-only lm-icon-btn"
@@ -2012,7 +2016,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
                 placeholder={`Search in ${space}...`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ flex: 1, padding: "10px 16px", borderRadius: "var(--radius-full)", border: "1px solid var(--glass-border)", background: "var(--bg-surface)", color: "var(--text-primary)", minWidth: "80px" }}
+                style={{ flex: 1, padding: "8px 12px", borderRadius: "var(--radius-full)", border: "1px solid var(--glass-border)", background: "var(--bg-surface)", color: "var(--text-primary)", minWidth: "80px", fontSize: "0.85rem" }}
               />
               <button
                 type="button"
@@ -2024,7 +2028,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
                   background: filterUnread ? "var(--accent-soft)" : "var(--glass-bg)",
                   color: filterUnread ? "var(--accent)" : "var(--text-primary)",
                   border: "1px solid " + (filterUnread ? "var(--accent-border)" : "var(--glass-border)"),
-                  borderRadius: "var(--radius-full)", padding: "7px 10px", cursor: "pointer", fontSize: "0.8rem", flexShrink: 0,
+                  borderRadius: "var(--radius-full)", padding: "6px 9px", cursor: "pointer", fontSize: "0.78rem", flexShrink: 0,
                 }}
               >
                 Unread
@@ -2038,16 +2042,6 @@ export default function InboxPage({ openConnectPopup } = {}) {
                 onClick={() => setShowFilters((v) => !v)}
               >
                 <SlidersHorizontal size={16} />
-              </button>
-              <button
-                type="button"
-                className="lm-icon-btn"
-                aria-label="Keyboard shortcuts"
-                title="Keyboard shortcuts"
-                aria-expanded={showShortcuts}
-                onClick={() => setShowShortcuts((v) => !v)}
-              >
-                <Keyboard size={16} />
               </button>
             </div>
             {showShortcuts && (
@@ -2084,6 +2078,17 @@ export default function InboxPage({ openConnectPopup } = {}) {
                   <input type="checkbox" checked={filterUnread} onChange={(e) => setFilterUnread(e.target.checked)} /> Unread only
                 </label>
                 <button type="submit" className="btn-primary" style={{ padding: "6px", fontSize: "0.9rem" }}>Apply filters</button>
+                {/* Keyboard shortcuts live here now (owner 2026-12-05: the
+                    header row was crowded at stepped list widths) — one
+                    extra click, and the search box keeps its width. */}
+                <button
+                  type="button"
+                  aria-expanded={showShortcuts}
+                  onClick={() => setShowShortcuts((v) => !v)}
+                  style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-secondary)", fontSize: "0.8rem", display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 0", alignSelf: "flex-start" }}
+                >
+                  <Keyboard size={14} /> Keyboard shortcuts
+                </button>
               </div>
             )}
           </form>
@@ -2307,7 +2312,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
                       }
                     }}
                     style={{
-                      padding: "8px 16px",
+                      padding: "6px 14px",
                       borderBottom: "1px solid var(--glass-border)",
                       cursor: "pointer",
                       background: isSelected ? "var(--surface-selected)" : isActive ? "var(--accent-soft)" : "transparent",
@@ -2352,20 +2357,6 @@ export default function InboxPage({ openConnectPopup } = {}) {
                         <span className="lm-row-date" style={{ fontSize: "0.72rem", color: "var(--text-secondary)", flexShrink: 0 }}>
                           {relativeDate(email.date)}
                         </span>
-                        <div className="lm-row-actions" onClick={(e) => e.stopPropagation()}>
-                          {isTrashSpace ? (
-                            <>
-                              <button type="button" aria-label="Restore from Trash" title="Restore" onClick={() => handleRestoreSelected([email])}><Inbox size={14} /></button>
-                            </>
-                          ) : (
-                            <>
-                              <button type="button" aria-label="Archive" title="Archive (E)" onClick={() => handleArchiveEmail(email)}><Archive size={14} /></button>
-                              <button type="button" aria-label="Move to Trash" title="Trash" onClick={() => handleQuickTrash(email)}><Trash2 size={14} /></button>
-                            </>
-                          )}
-                          <button type="button" aria-label="Mark as unread" title="Mark unread" onClick={() => handleMarkUnreadSingle(email)}><MailOpen size={14} /></button>
-                          <button type="button" className="lm-row-action-star" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
-                        </div>
                       </div>
                       <div style={{
                         fontWeight: email.isUnread ? 600 : 500,
@@ -2391,6 +2382,24 @@ export default function InboxPage({ openConnectPopup } = {}) {
                         </span>
                         {rowChip && renderChip(rowChip, "lm-row-chip")}
                         {rowExtraChips > 0 && <span className="lm-chip lm-row-chip" title={`${rowExtraChips} more labels`}>+{rowExtraChips}</span>}
+                      </div>
+                      {/* Quick actions: in-flow mini-row BELOW the snippet
+                          (owner 2026-12-05) — never over participant/subject/
+                          snippet text in hover, focus-within, touch or
+                          selected states. Reveal is opacity-only. */}
+                      <div className="lm-row-actions" onClick={(e) => e.stopPropagation()}>
+                        {isTrashSpace ? (
+                          <>
+                            <button type="button" aria-label="Restore from Trash" title="Restore" onClick={() => handleRestoreSelected([email])}><Inbox size={14} /></button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" aria-label="Archive" title="Archive (E)" onClick={() => handleArchiveEmail(email)}><Archive size={14} /></button>
+                            <button type="button" aria-label="Move to Trash" title="Trash" onClick={() => handleQuickTrash(email)}><Trash2 size={14} /></button>
+                          </>
+                        )}
+                        <button type="button" aria-label="Mark as unread" title="Mark unread" onClick={() => handleMarkUnreadSingle(email)}><MailOpen size={14} /></button>
+                        <button type="button" className="lm-row-action-star" aria-label={email.isStarred ? "Remove star" : "Star"} title="Star" onClick={() => handleToggleStar(email)}><Star size={14} filled={!!email.isStarred} /></button>
                       </div>
                     </div>
                   </div>
@@ -2446,7 +2455,7 @@ export default function InboxPage({ openConnectPopup } = {}) {
             touchStartX.current = null;
           }}
         >
-          <div style={{ maxWidth: "780px", margin: "0 auto", padding: "24px 32px" }}>{readerContent}</div>
+          <div style={{ maxWidth: "780px", margin: "0 auto", padding: "20px 24px" }}>{readerContent}</div>
         </div>
       )}
 

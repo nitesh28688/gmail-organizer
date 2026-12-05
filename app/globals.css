@@ -122,42 +122,46 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   flex: 0 0 var(--sidebar-width);
 }
 
+/* List-pane width steps (owner 2026-12-05: "panel squeezed"). At embed /
+   standalone widths of 1280-1440px the old fixed 450px list + 240px sidebar
+   left the reader ~590-750px; stepping the list down at intermediate widths
+   hands that space to the reader. The mobile drawer/reader rules below
+   (<=768px) still win on phones, where the list is full-width. */
+@media (max-width: 1500px) { :root { --list-pane-width: 360px; } }
+@media (max-width: 1280px) { :root { --list-pane-width: 330px; } }
+@media (max-width: 1024px) { :root { --list-pane-width: 310px; } }
+
 /* ── Virtualized inbox list ──
    Only rows near the viewport are mounted; spacers preserve total height.
-   ROW_HEIGHT (72px) in InboxClient.js must match these values exactly. */
+   ROW_HEIGHT (104px) in InboxClient.js must match --lm-row-height exactly. */
 .email-list-window { display: flex; flex-direction: column; flex-shrink: 0; width: 100%; }
 .email-list-spacer { flex-shrink: 0; width: 100%; pointer-events: none; }
 .email-row {
-  height: 72px;
+  height: var(--lm-row-height);
   flex-shrink: 0;
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
+  contain-intrinsic-size: auto var(--lm-row-height);
   transition: background var(--motion-fast);
 }
 
-/* Quick actions reveal at the row's right edge, over space RESERVED for them.
-   The cluster is absolutely positioned against the ROW, and the text column
-   (.lm-row-middle) reserves the cluster's full width via padding-right
-   whenever the cluster shows (hover / focus-within / tap-revealed / selected),
-   so participant, subject and snippet all truncate BEFORE the cluster and it
-   can never paint over text (owner report 2026-12-05: icons sat on top of the
-   title/snippet). Desktop cluster max width = 4×24px buttons + 3×2px gaps +
-   4px padding + 2px border = 108px; the 116px reserve leaves an 8px gap. The
-   date keeps its slot left of the reserved area (no visibility swap → the
-   reveal never reflows the 72px row height, only text truncation). */
-.lm-row-middle { transition: padding-right var(--motion-fast) var(--ease-standard); }
+/* Quick actions live IN-FLOW below the snippet line (owner 2026-12-05:
+   "Hover buttons are stuck on top of title — put buttons BELOW the title").
+   The previous reserved-padding design kept an absolutely-positioned cluster
+   floating over the title band (vertically centred on the row) — text
+   truncated before it, but it still read as icons sitting on the title.
+   Now the cluster is a static mini-row at the bottom-right of the text
+   column: it is NEVER positioned over any text in any state (hover,
+   focus-within, touch, selected). Row height is uniformly taller
+   (--lm-row-height) so the reveal is opacity-only — no reflow, no jitter,
+   and the virtual list's fixed-height math stays exact. Text always gets
+   the full column width. */
 .lm-row-actions {
   display: flex;
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
+  justify-content: flex-end;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
+  margin-top: 3px;
+  min-height: 30px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -167,8 +171,8 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   background: transparent;
   border: none;
@@ -177,9 +181,6 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   cursor: pointer;
 }
 .lm-row-actions button:hover { background: var(--surface-hover); color: var(--text-primary); }
-.email-row:hover .lm-row-middle,
-.email-row:focus-within .lm-row-middle,
-.email-row[data-actions-open="true"] .lm-row-middle { padding-right: 116px; }
 .email-row:hover .lm-row-actions,
 .email-row:focus-within .lm-row-actions,
 .email-row[data-actions-open="true"] .lm-row-actions,
@@ -189,26 +190,16 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   pointer-events: auto;
 }
 
-/* Touch devices have no hover: keep row actions visible and reachable; the
-   bulk bar remains the reliable multi-select path on phones. The row already
-   has an always-visible star button at its left edge, so the cluster's
-   duplicate star is dropped here to give subject/snippet room on a phone.
-   Reserve = 3×30px buttons + 2×2px gaps + 4px padding + 2px border = 100px
-   cluster, 106px reserve (same reserved-space rule as desktop, applied
-   permanently). The cluster stays anchored to the row so its height can
-   never grow the fixed 72px row. */
+/* Touch devices have no hover: actions stay visible (in-flow, below the
+   snippet) and reachable. The row already has an always-visible star button
+   at its left edge, so the cluster's duplicate star is dropped here. */
 @media (hover: none), (max-width: 768px) {
   .lm-row-actions {
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
   }
-  .lm-row-actions button {
-    width: 30px;
-    height: 30px;
-  }
   .lm-row-actions .lm-row-action-star { display: none; }
-  .email-row .lm-row-middle { padding-right: 106px; }
 }
 
 /* One line only: snippet takes the remaining space, a single capped label chip
@@ -283,8 +274,8 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 6px 16px;
+  min-height: 34px;
+  padding: 4px 12px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--glass-border);
   flex-wrap: nowrap;
@@ -379,6 +370,9 @@ body:not(.light-mode) .glass-panel { box-shadow: var(--shadow-md); }
   border-radius: var(--radius-lg);
 }
 .lm-reader-toolbar .lm-icon-btn { width: 28px; height: 28px; border-color: transparent; }
+/* At intermediate widths the reader pane can be ~350px (sidebar + stepped
+   list pane): let the toolbar wrap to a second line instead of spilling. */
+@media (max-width: 1100px) { .lm-reader-toolbar { flex-wrap: wrap; } }
 .lm-toolbar-divider { flex: 0 0 1px; width: 1px; height: 18px; margin: 0 4px; background: var(--glass-border); }
 .lm-reader-delete {
   display: inline-flex;
@@ -478,7 +472,7 @@ nav button[aria-label^="Collapse"] { flex: 0 0 20px; }
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 72px;
+  height: var(--lm-row-height);
   border-bottom: 1px solid var(--glass-border);
 }
 .lm-full-reader { scrollbar-gutter: stable; }
@@ -507,7 +501,13 @@ nav button[aria-label^="Collapse"] { flex: 0 0 20px; }
 }
 
 /* ── Tiptap editor ── */
-.lm-editor { outline: none; min-height: 100px; padding: 14px 16px; line-height: 1.65; color: var(--text-primary); font-family: inherit; }
+.lm-editor { outline: none; min-height: 120px; padding: 14px 16px; line-height: 1.65; color: var(--text-primary); font-family: inherit; }
+/* Compose editor area flex-grows to fill the window (owner 2026-12-05:
+   "compose box too small can't expand") — the Tiptap surface takes whatever
+   height the window leaves after the slim field rows, in both the floating
+   window and the mobile full-screen sheet. */
+.lm-compose-editor > div { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.lm-compose-editor .lm-editor { flex: 1 1 auto; min-height: 0; }
 .lm-editor p { margin: 0 0 6px; }
 .lm-editor p:last-child { margin-bottom: 0; }
 .lm-editor a { color: var(--accent); text-decoration: underline; }

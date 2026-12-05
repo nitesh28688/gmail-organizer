@@ -39,6 +39,40 @@ const ToolbarBtn = ({ onClick, active, title, children }) => (
   </button>
 );
 
+// Slim recipient field row (owner 2026-12-05): 4px vertical padding, 46px
+// label, 30px control — five of these no longer starve the editor. A module-
+// level component (not a render-time helper) so the dropdown ref passes as a
+// normal prop; the ref is only touched inside event handlers.
+function RecipientField({ id, label, val, onChange, dropdownRef, contacts, onPick, controls }) {
+  return (
+    <div style={{ position: "relative", display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "4px 12px", alignItems: "center" }}>
+      <label htmlFor={`compose-${id}`} style={{ width: "46px", color: "var(--text-secondary)", fontSize: "0.85rem", flexShrink: 0 }}>{label}</label>
+      <input
+        id={`compose-${id}`}
+        type="text" value={val} onChange={e => onChange(e.target.value)}
+        onFocus={() => { if (dropdownRef.current) dropdownRef.current.style.display = "block"; }}
+        onBlur={() => setTimeout(() => { if (dropdownRef.current) dropdownRef.current.style.display = "none"; }, 200)}
+        style={{ flex: 1, minWidth: 0, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "3px 8px", borderRadius: "var(--radius-sm)", outline: "none", fontSize: "0.85rem", height: "30px" }}
+      />
+      {controls}
+      <div ref={dropdownRef} style={{ display: "none", position: "absolute", top: "100%", left: "58px", right: "12px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", zIndex: 10, maxHeight: "200px", overflowY: "auto", boxShadow: "var(--shadow-md)" }}>
+        {contacts.filter(c => c.toLowerCase().includes(val.toLowerCase()) && c !== val).slice(0, 10).map((c, i) => (
+          <button
+            type="button"
+            key={i}
+            onClick={() => { onPick(c); if (dropdownRef.current) dropdownRef.current.style.display = "none"; }}
+            style={{ display: 'block', width: '100%', textAlign: 'left', padding: "8px 16px", cursor: "pointer", color: "var(--text-primary)", background: 'transparent', border: 'none', borderBottom: '1px solid var(--glass-border)' }}
+            onMouseOver={e => e.currentTarget.style.background = "var(--surface-hover)"}
+            onMouseOut={e => e.currentTarget.style.background = "transparent"}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function ComposeModal({
   onClose,
   userEmail,
@@ -56,6 +90,12 @@ export default function ComposeModal({
   const [to, setTo] = useState(initialTo);
   const [cc, setCc] = useState(initialCc);
   const [bcc, setBcc] = useState(initialBcc);
+  // Cc/Bcc are collapsed by default behind compact "Cc"/"Bcc" text buttons
+  // on the To row (Gmail pattern; owner 2026-12-05: the five full-width
+  // field rows ate the compose window). A pre-filled Cc/Bcc (reply-all /
+  // draft) auto-expands so no recipient is ever hidden; values are kept.
+  const [showCc, setShowCc] = useState(!!initialCc);
+  const [showBcc, setShowBcc] = useState(!!initialBcc);
   const [subject, setSubject] = useState(initialSubject);
   // Alias id, never a free-form address: the server resolves From itself.
   const [aliasId, setAliasId] = useState("");
@@ -92,21 +132,29 @@ export default function ComposeModal({
   const [geometry, setGeometry] = useState(null); // { x, y, w, h } once moved/resized
   const interactionRef = useRef(null);
 
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
+
   useEffect(() => {
     const stored = localStorage.getItem("composeGeometry");
     if (!stored) return;
     try {
       const parsed = JSON.parse(stored);
-      if (Number.isFinite(parsed.x) && Number.isFinite(parsed.w)) {
-        queueMicrotask(() => setGeometry(parsed));
-      }
+      if (!Number.isFinite(parsed.x) || !Number.isFinite(parsed.w)) return;
+      // Clamp the stored px geometry into the CURRENT viewport: geometry
+      // saved in a tall standalone window otherwise traps the window small
+      // (or off-screen) inside the shorter embed iframe (owner 2026-12-05).
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const w = clamp(parsed.w, 420, Math.max(420, vw - 16));
+      const h = clamp(parsed.h, 360, Math.max(360, vh - 16));
+      const x = clamp(parsed.x, 0, Math.max(0, vw - w));
+      const y = clamp(parsed.y, 0, Math.max(0, vh - h));
+      queueMicrotask(() => setGeometry({ x, y, w, h }));
     } catch {}
   }, []);
 
-  const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
-
   const beginDrag = (e) => {
-    if (isInline || e.button !== 0 || !dialogRef.current) return;
+    if (isInline || expanded || e.button !== 0 || !dialogRef.current) return;
     const rect = dialogRef.current.getBoundingClientRect();
     interactionRef.current = {
       kind: "drag", px: e.clientX, py: e.clientY,
@@ -116,7 +164,7 @@ export default function ComposeModal({
   };
 
   const beginResize = (e) => {
-    if (isInline || e.button !== 0 || !dialogRef.current) return;
+    if (isInline || expanded || e.button !== 0 || !dialogRef.current) return;
     const rect = dialogRef.current.getBoundingClientRect();
     interactionRef.current = {
       kind: "resize", px: e.clientX, py: e.clientY,
@@ -184,11 +232,18 @@ export default function ComposeModal({
     zIndex: "var(--z-modal)",
     overflow: "hidden",
   };
-  const modalStyle = geometry
-    ? { ...modalShell, position: "fixed", left: geometry.x, top: geometry.y, width: geometry.w, height: geometry.h }
-    : expanded
-      ? { ...modalShell, position: "fixed", top: "4vh", left: 0, right: 0, margin: "0 auto", width: "min(860px, calc(100vw - 48px))", height: "92vh" }
-      : { ...modalShell, position: "fixed", bottom: "24px", right: "24px", width: "min(540px, calc(100vw - 48px))", minHeight: "480px" };
+  // Expanded ALWAYS wins over stored drag geometry (owner 2026-12-05:
+  // "can't expand out of iframe — stored px geometry traps it"): the
+  // maximized window insets to the iframe viewport with a 12px margin, so
+  // the expand button truly maximizes inside the embed. Stored geometry
+  // only ever applies to the compact window, and is clamped on load above.
+  // The compact window is Gmail-sized (720x640 caps, viewport-relative so
+  // it also fits the embed panel) anchored bottom-right.
+  const modalStyle = expanded
+    ? { ...modalShell, position: "fixed", top: "12px", left: "12px", right: "12px", bottom: "12px" }
+    : geometry
+      ? { ...modalShell, position: "fixed", left: geometry.x, top: geometry.y, width: geometry.w, height: geometry.h }
+      : { ...modalShell, position: "fixed", bottom: "16px", right: "16px", width: "min(720px, calc(100vw - 32px))", height: "min(640px, calc(100dvh - 40px))" };
 
   // Dialog semantics: focus on open, Tab cycles inside, Escape closes and the
   // previously focused control is restored on unmount.
@@ -363,6 +418,9 @@ export default function ComposeModal({
     editor?.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
   };
 
+  // Compact "Cc"/"Bcc" text button on the To row (Gmail pattern).
+  const ccBccToggleStyle = { background: "none", border: "none", color: "var(--text-secondary)", cursor: "pointer", fontSize: "0.78rem", padding: "4px 6px", flexShrink: 0 };
+
   return (
     <div
       ref={dialogRef}
@@ -380,7 +438,7 @@ export default function ComposeModal({
       <header
         onMouseDown={(e) => { if (!e.target.closest("button")) beginDrag(e); }}
         title={isInline ? undefined : "Drag to move the compose window"}
-        style={{ padding: "12px 16px", borderBottom: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--glass-bg)", cursor: isInline ? "default" : "move", userSelect: "none" }}
+        style={{ padding: "9px 12px", borderBottom: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--glass-bg)", cursor: isInline ? "default" : "move", userSelect: "none" }}
       >
         <h3 id="compose-title" style={{ margin: 0, fontSize: "0.95rem", fontWeight: 600 }}>{draftId ? "Resume Draft" : "New Message"}</h3>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -408,10 +466,11 @@ export default function ComposeModal({
 
       <form onSubmit={handleSend} style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
 
-        {/* From */}
-        <div style={{ display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "6px 16px" }}>
-          <label htmlFor="compose-from" style={{ width: "60px", color: "var(--text-secondary)", lineHeight: "28px" }}>From:</label>
-          <select id="compose-from" value={aliasId} onChange={e => { setAliasId(e.target.value); triggerAutoSave(); }} style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "var(--radius-sm)", outline: "none" }}>
+        {/* From — compact row (owner 2026-12-05): slim padding/label so the
+            five field rows no longer eat the editor. */}
+        <div style={{ display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "4px 12px", alignItems: "center" }}>
+          <label htmlFor="compose-from" style={{ width: "46px", color: "var(--text-secondary)", lineHeight: "28px", fontSize: "0.85rem" }}>From:</label>
+          <select id="compose-from" value={aliasId} onChange={e => { setAliasId(e.target.value); triggerAutoSave(); }} style={{ flex: 1, minWidth: 0, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "3px 8px", borderRadius: "var(--radius-sm)", outline: "none", fontSize: "0.85rem", height: "30px" }}>
             <option value="">Default ({userEmail})</option>
             {aliases.filter(a => a.email.toLowerCase() !== userEmail.toLowerCase()).map(a => (
               <option key={a.id} value={a.id}>
@@ -426,43 +485,46 @@ export default function ComposeModal({
           </div>
         )}
 
-        {/* To / CC / BCC */}
-        {[
-          { label: "To:", val: to, set: setTo, ref: toDropdownRef, id: "to" },
-          { label: "Cc:", val: cc, set: setCc, ref: ccDropdownRef, id: "cc" },
-          { label: "Bcc:", val: bcc, set: setBcc, ref: bccDropdownRef, id: "bcc" },
-        ].map(({ label, val, set, ref, id }) => (
-          <div key={id} style={{ position: "relative", display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "6px 16px", alignItems: "center" }}>
-            <label htmlFor={`compose-${id}`} style={{ width: "60px", color: "var(--text-secondary)" }}>{label}</label>
-            <input
-              id={`compose-${id}`}
-              type="text" value={val} onChange={e => { set(e.target.value); triggerAutoSave(); }}
-              onFocus={() => { if (ref.current) ref.current.style.display = "block"; }}
-              onBlur={() => setTimeout(() => { if (ref.current) ref.current.style.display = "none"; }, 200)}
-              style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "var(--radius-sm)", outline: "none" }}
-            />
-            <div ref={ref} style={{ display: "none", position: "absolute", top: "100%", left: "76px", right: "16px", background: "var(--bg-surface)", border: "1px solid var(--glass-border)", borderRadius: "var(--radius-md)", zIndex: 10, maxHeight: "200px", overflowY: "auto", boxShadow: "var(--shadow-md)" }}>
-              {contacts.filter(c => c.toLowerCase().includes(val.toLowerCase()) && c !== val).slice(0, 10).map((c, i) => (
-                <button
-                  type="button"
-                  key={i}
-                  onClick={() => { set(c); if (ref.current) ref.current.style.display = "none"; }}
-                  style={{ display: 'block', width: '100%', textAlign: 'left', padding: "8px 16px", cursor: "pointer", color: "var(--text-primary)", background: 'transparent', border: 'none', borderBottom: '1px solid var(--glass-border)' }}
-                  onMouseOver={e => e.currentTarget.style.background = "var(--surface-hover)"}
-                  onMouseOut={e => e.currentTarget.style.background = "transparent"}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
+        {/* To / Cc / Bcc — Cc and Bcc collapsed by default behind compact
+            text buttons on the To row; pre-filled values auto-expand. */}
+        <RecipientField
+          id="to" label="To:" val={to}
+          onChange={(v) => { setTo(v); triggerAutoSave(); }}
+          onPick={(c) => { setTo(c); triggerAutoSave(); }}
+          dropdownRef={toDropdownRef} contacts={contacts}
+          controls={(
+            <>
+              {!showCc && (
+                <button type="button" aria-expanded={false} aria-controls="compose-cc" onClick={() => setShowCc(true)} style={ccBccToggleStyle}>Cc</button>
+              )}
+              {!showBcc && (
+                <button type="button" aria-expanded={false} aria-controls="compose-bcc" onClick={() => setShowBcc(true)} style={ccBccToggleStyle}>Bcc</button>
+              )}
+            </>
+          )}
+        />
+        {showCc && (
+          <RecipientField
+            id="cc" label="Cc:" val={cc}
+            onChange={(v) => { setCc(v); triggerAutoSave(); }}
+            onPick={(c) => { setCc(c); triggerAutoSave(); }}
+            dropdownRef={ccDropdownRef} contacts={contacts}
+          />
+        )}
+        {showBcc && (
+          <RecipientField
+            id="bcc" label="Bcc:" val={bcc}
+            onChange={(v) => { setBcc(v); triggerAutoSave(); }}
+            onPick={(c) => { setBcc(c); triggerAutoSave(); }}
+            dropdownRef={bccDropdownRef} contacts={contacts}
+          />
+        )}
 
         {/* Subject */}
-        <div style={{ display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "6px 16px", alignItems: "center" }}>
-          <label htmlFor="compose-subject" style={{ width: "60px", color: "var(--text-secondary)" }}>Subject:</label>
+        <div style={{ display: "flex", borderBottom: "1px solid var(--glass-border)", padding: "4px 12px", alignItems: "center" }}>
+          <label htmlFor="compose-subject" style={{ width: "46px", color: "var(--text-secondary)", fontSize: "0.85rem", flexShrink: 0 }}>Subject:</label>
           <input id="compose-subject" type="text" value={subject} onChange={e => { setSubject(e.target.value); triggerAutoSave(); }}
-            style={{ flex: 1, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "var(--radius-sm)", outline: "none" }} />
+            style={{ flex: 1, minWidth: 0, background: "var(--glass-bg)", border: "1px solid var(--glass-border)", color: "var(--text-primary)", padding: "3px 8px", borderRadius: "var(--radius-sm)", outline: "none", fontSize: "0.85rem", height: "30px" }} />
         </div>
 
         {/* Toolbar */}
@@ -475,8 +537,8 @@ export default function ComposeModal({
           <ToolbarBtn onClick={() => editor?.chain().focus().clearNodes().unsetAllMarks().run()} active={false} title="Clear formatting"><X size={14} /></ToolbarBtn>
         </div>
 
-        {/* Tiptap Editor */}
-        <div style={{ position: "relative", flex: 1, overflowY: "auto" }}>
+        {/* Tiptap Editor — flex-grows to fill the window (see .lm-compose-editor) */}
+        <div className="lm-compose-editor" style={{ position: "relative", flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column" }}>
           <EditorContent editor={editor} />
           {aiLoading && (
             <div role="status" aria-live="polite" style={{ position: "absolute", inset: 0, background: "var(--glass-bg)", backdropFilter: 'blur(2px)', display: "flex", alignItems: "center", justifyContent: "center", gap: '8px', color: "var(--text-primary)", fontWeight: 600 }}>
@@ -507,7 +569,7 @@ export default function ComposeModal({
         )}
 
         {/* Footer */}
-        <div style={{ padding: "12px 16px", borderTop: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
+        <div style={{ padding: "9px 12px", borderTop: "1px solid var(--glass-border)", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <div>
               <input type="file" id="file-upload" multiple onChange={handleFileChange} style={{ display: "none" }} />
@@ -578,7 +640,7 @@ export default function ComposeModal({
           </div>
         </div>
       </form>
-      {!isInline && (
+      {!isInline && !expanded && (
         <button
           type="button"
           aria-label="Resize compose window"

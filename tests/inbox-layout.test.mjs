@@ -8,65 +8,82 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => readFileSync(join(root, rel), "utf8");
 
 /**
- * Row-action reserved space + mobile pane/drawer/compose layout pins
- * (owner report 2026-12-05: hover icons painted over title/snippet;
- * mobile untested). Measured root causes these pins guard:
- *  1. .lm-row-actions was absolute over the sender line with only the date
- *     hidden — subject/snippet text ran 108px underneath the cluster.
- *  2. .mobile-list-pane kept flex-basis 450px (inline flex shorthand beat
- *     width:100vw) — measured 450px wide in a 390px viewport, clipped.
- *  3. .mobile-overlay (--z-overlay 300) stacked OVER .mobile-drawer
- *     (--z-drawer 200) and intercepted every drawer tap.
- *  4. Compose was a desktop fixed window (92vh / stored px geometry) on
- *     phones — footer stranded under the keyboard.
- * Source-level pins; geometry was verified in a real Chrome (see REVIEW §4M).
+ * Row-action in-flow layout + responsive panes + compose pins
+ * (owner reports 2026-12-05, second round):
+ *  1. Hover cluster floated over the title band even with reserved padding —
+ *     owner: "stuck on top of title". Now an in-flow mini-row BELOW the
+ *     snippet; no absolute positioning over text in any reveal state.
+ *  2. List pane fixed at 450px squeezed the reader at 1280-1440px widths.
+ *  3. Mobile list pane kept flex-basis 450px (measured 450px in 390px).
+ *  4. Mobile overlay stacked OVER the drawer and intercepted drawer taps.
+ *  5. Compose: From/To/Cc/Bcc/Subject full rows + stored px drag geometry
+ *     trapped the window (geometry beat the expanded state) — Cc/Bcc are
+ *     collapsed by default, maximize insets to the viewport.
+ * Source-level pins; geometry was verified in real Chrome (see REVIEW §4N).
  */
 
 const css = read("app/globals.css");
 const inbox = read("app/inbox/InboxClient.js");
+const tokens = read("app/tokens.css");
 
-test("row actions reserve their width in the text column (hover/focus/selected)", () => {
-  // The reserve applies in exactly the states that reveal the cluster.
-  for (const trigger of [
-    ".email-row:hover .lm-row-middle",
-    ".email-row:focus-within .lm-row-middle",
-    '.email-row[data-actions-open="true"] .lm-row-middle',
-  ]) {
-    assert.ok(css.includes(trigger), `missing reserve rule for ${trigger}`);
-  }
-  assert.match(css, /\[data-actions-open="true"\] \.lm-row-middle \{ padding-right: 116px; \}/);
-  // Mobile/touch: reserve is permanent (cluster always visible).
-  assert.match(css, /\.email-row \.lm-row-middle \{ padding-right: 106px; \}/);
-});
-
-test("row-action cluster anchors to the row, not over the sender line", () => {
+test("row actions are in-flow below the snippet (never an overlay)", () => {
   const block = css.match(/\.lm-row-actions \{([\s\S]*?)\n\}/)?.[1] || "";
-  assert.match(block, /position: absolute/);
-  assert.match(block, /right: 8px/);
-  assert.match(block, /top: 50%/);
-  // The old overlay trick (hide the date to fake space) is gone: the date
-  // keeps its slot left of the reserved area.
-  assert.doesNotMatch(css, /\.lm-row-date[^}]*visibility: hidden/);
-  assert.doesNotMatch(css, /\.lm-row-date \{[^}]*visibility: hidden/);
+  assert.doesNotMatch(block, /position:\s*absolute/, "actions must not be absolutely positioned over text");
+  assert.doesNotMatch(block, /position:\s*fixed/);
+  assert.match(block, /justify-content: flex-end/);
+  // The old reserved-padding hack is gone: text always gets full width.
+  assert.doesNotMatch(css, /\.lm-row-middle \{[^}]*padding-right: 116px/);
+  assert.doesNotMatch(css, /padding-right: 116px/);
+  assert.doesNotMatch(css, /padding-right: 106px/);
+  // Reveal states still show the cluster (opacity-only, in-flow).
+  for (const trigger of [
+    ".email-row:hover .lm-row-actions",
+    ".email-row:focus-within .lm-row-actions",
+    '.email-row[data-actions-open="true"] .lm-row-actions',
+  ]) {
+    assert.ok(css.includes(trigger), `missing reveal rule for ${trigger}`);
+  }
 });
 
-test("row markup carries the reserve hooks and a truncating participant", () => {
-  assert.match(inbox, /className="lm-row-middle"/);
-  assert.match(inbox, /className="lm-row-action-star"/);
-  // Participant must be able to truncate inside the line flex.
+test("row markup places actions AFTER the snippet line, inside the middle column", () => {
+  const actionsAt = inbox.indexOf('className="lm-row-actions"');
+  const snippetAt = inbox.indexOf('className="lm-row-snippet-line"');
+  assert.ok(actionsAt > 0 && snippetAt > 0, "row markup hooks present");
+  assert.ok(actionsAt > snippetAt, "actions render below the snippet line");
+  // Actions are no longer a child of the participant/date line.
+  const senderLine = inbox.match(/alignItems: "baseline", justifyContent: "space-between", gap: "8px"([\s\S]*?)\n                      <\/div>/)?.[1] || "";
+  assert.doesNotMatch(senderLine, /lm-row-actions/);
+  // Participant must still truncate inside the line flex; date keeps its slot.
   assert.match(inbox, /flex: "1 1 auto", minWidth: 0/);
-  // The sender line no longer anchors the absolute cluster:
-  // position:relative there would re-anchor top:50% to the line, not the row.
-  const line1 = inbox.match(/alignItems: "baseline", justifyContent: "space-between", gap: "8px"([^}]*)\}/)?.[1] || "";
-  assert.doesNotMatch(line1, /position: "relative"/);
-  // Selected rows still force the cluster (and therefore the reserve) open.
+  assert.match(inbox, /className="lm-row-middle"/);
   assert.match(inbox, /data-actions-open=\{\(touchRevealed \|\| isSelected\) \? "true" : undefined\}/);
 });
 
-test("touch/mobile cluster drops the duplicate star (row already has one at left)", () => {
+test("fixed row height is one consistent value across JS, token and CSS", () => {
+  const js = inbox.match(/const ROW_HEIGHT = (\d+);/)?.[1];
+  const token = tokens.match(/--lm-row-height: (\d+)px;/)?.[1];
+  assert.ok(js && token, "ROW_HEIGHT and --lm-row-height both declared");
+  assert.equal(js, token, "JS ROW_HEIGHT must match the CSS token (virtual-list math)");
+  assert.match(css, /\.email-row \{\s*\n\s*height: var\(--lm-row-height\)/);
+  assert.match(css, /\.lm-skeleton-row \{[^}]*height: var\(--lm-row-height\)/);
+});
+
+test("touch/mobile actions are visible in-flow; duplicate star dropped", () => {
   assert.match(css, /\.lm-row-actions \.lm-row-action-star \{ display: none; \}/);
+  const touch = css.match(/@media \(hover: none\), \(max-width: 768px\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.match(touch, /\.lm-row-actions \{[^}]*opacity: 1/);
+  assert.doesNotMatch(touch, /position:/);
   // The always-visible left-edge star button stays.
   assert.match(inbox, /aria-label=\{email\.isStarred \? "Remove star" : "Star message"\}/);
+});
+
+test("list pane width steps down at intermediate widths (reader not squeezed)", () => {
+  assert.match(tokens, /--list-pane-width: 400px;/);
+  assert.match(css, /@media \(max-width: 1500px\) \{ :root \{ --list-pane-width: 360px; \} \}/);
+  assert.match(css, /@media \(max-width: 1280px\) \{ :root \{ --list-pane-width: 330px; \} \}/);
+  assert.match(css, /@media \(max-width: 1024px\) \{ :root \{ --list-pane-width: 310px; \} \}/);
+  // Reader toolbar wraps instead of spilling at narrow reader widths.
+  assert.match(css, /@media \(max-width: 1100px\) \{ \.lm-reader-toolbar \{ flex-wrap: wrap; \} \}/);
 });
 
 test("mobile list pane overrides flex-basis, not just width", () => {
@@ -108,4 +125,56 @@ test("compose is a full-screen dvh sheet on phones; standalone shell is dvh", ()
   // Keyboard makes the layout viewport shrink so dvh footers stay reachable.
   assert.match(read("app/layout.js"), /interactiveWidget: "resizes-content"/);
   assert.match(read("app/inbox/layout.js"), /height: '100dvh'/);
+});
+
+test("compose Cc/Bcc collapse by default behind text toggles; pre-filled auto-expands", () => {
+  const compose = read("app/inbox/ComposeModal.js");
+  assert.match(compose, /useState\(!\!initialCc\)/);
+  assert.match(compose, /useState\(!\!initialBcc\)/);
+  // Cc/Bcc rows render only when expanded (RecipientField, module-level).
+  assert.match(compose, /showCc && \(\s*\n\s*<RecipientField/);
+  assert.match(compose, /showBcc && \(\s*\n\s*<RecipientField/);
+  // Compact text toggles on the To row (Gmail pattern), accessible state.
+  assert.match(compose, /aria-controls="compose-cc"/);
+  assert.match(compose, /aria-controls="compose-bcc"/);
+  assert.match(compose, /onClick=\{\(\) => setShowCc\(true\)\}/);
+  assert.match(compose, /onClick=\{\(\) => setShowBcc\(true\)\}/);
+});
+
+test("compose maximize insets to the viewport and beats stored geometry", () => {
+  const compose = read("app/inbox/ComposeModal.js");
+  // Expanded branch: inset positioning with a 12px margin (true iframe max).
+  assert.match(compose, /position: "fixed", top: "12px", left: "12px", right: "12px", bottom: "12px"/);
+  // Expanded is checked BEFORE geometry in modalStyle (the trap fix).
+  const styleAt = compose.indexOf("const modalStyle = expanded");
+  const geometryAt = compose.indexOf(": geometry", styleAt);
+  assert.ok(styleAt > 0 && geometryAt > styleAt, "expanded branch precedes geometry branch");
+  // Compact window is viewport-capped Gmail size, bottom-right anchored.
+  assert.match(compose, /width: "min\(720px, calc\(100vw - 32px\)\)", height: "min\(640px, calc\(100dvh - 40px\)\)"/);
+  // Stored geometry is clamped into the current viewport on load.
+  assert.match(compose, /clamp\(parsed\.w, 420/);
+  assert.match(compose, /clamp\(parsed\.x, 0/);
+  // Drag/resize are inert while maximized.
+  assert.match(compose, /const beginDrag = \(e\) => \{\s*\n\s*if \(isInline \|\| expanded/);
+  assert.match(compose, /const beginResize = \(e\) => \{\s*\n\s*if \(isInline \|\| expanded/);
+});
+
+test("compose editor flex-grows; sidebar account label is the bare address", () => {
+  const compose = read("app/inbox/ComposeModal.js");
+  assert.match(compose, /className="lm-compose-editor"/);
+  assert.match(css, /\.lm-compose-editor \.lm-editor \{ flex: 1 1 auto; min-height: 0; \}/);
+  const sidebar = read("app/inbox/SidebarClient.js");
+  // No "(signed in)"/"(linked mailbox)" suffix pushing the address into
+  // truncation; the select carries the full address as its title.
+  assert.doesNotMatch(sidebar, /" \(linked mailbox\)"/);
+  assert.doesNotMatch(sidebar, /" \(signed in\)"/);
+  assert.match(sidebar, /title=\{accounts\.find\(\(a\) => a\.id === activeAccountId\)\?\.email/);
+});
+
+test("list header keeps the keyboard toggle reachable inside the filters panel", () => {
+  // The header row dropped its fifth control (crowding at stepped widths);
+  // the shortcuts toggle lives in the filters panel instead.
+  const headerRow = inbox.match(/alignItems: "center" \}\}>([\s\S]*?)<\/form>/)?.[1] || "";
+  assert.doesNotMatch(headerRow, /aria-label="Keyboard shortcuts"[\s\S]*?lm-icon-btn/);
+  assert.match(inbox, /<Keyboard size=\{14\} \/> Keyboard shortcuts/);
 });
