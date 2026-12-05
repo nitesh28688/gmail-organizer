@@ -405,7 +405,7 @@ export default function SidebarClient({ userEmail }) {
           Compose
         </button>
 
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', borderTop: '1px solid var(--glass-border)', paddingTop: '8px' }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-y pinch-zoom', borderTop: '1px solid var(--glass-border)', paddingTop: '8px' }}>
           <nav style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             {spaces.map((space) => renderSpace(space))}
           </nav>

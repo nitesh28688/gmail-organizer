@@ -1902,6 +1902,11 @@ export default function InboxPage() {
           flex: "0 0 var(--list-pane-width)",
           height: "100%",
           overflowY: "auto",
+          // Touch scroll stays inside this pane (no chaining to the embed
+          // parent page); vertical pan is the browser's, horizontal touch
+          // still reaches the reader's swipe-close handlers.
+          overscrollBehavior: "contain",
+          touchAction: "pan-y pinch-zoom",
           borderRight: "1px solid var(--glass-border)",
           display: "flex",
           flexDirection: "column",
@@ -2322,7 +2327,7 @@ export default function InboxPage() {
           aria-label="Full screen message"
           tabIndex={-1}
           className="lm-full-reader"
-          style={{ position: "fixed", inset: 0, zIndex: "var(--z-toast)", background: "var(--bg-color)", overflowY: "auto", display: "flex", justifyContent: "center" }}
+          style={{ position: "fixed", inset: 0, zIndex: "var(--z-toast)", background: "var(--bg-color)", overflowY: "auto", overscrollBehavior: "contain", touchAction: "pan-y pinch-zoom", display: "flex", justifyContent: "center" }}
           onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
           onTouchEnd={(e) => {
             if (touchStartX.current === null) return;
@@ -2336,7 +2341,7 @@ export default function InboxPage() {
       ) : (
         <div
           className={`mobile-full-pane ${!activeEmail ? "mobile-hidden" : ""}`}
-          style={{ flex: 1, height: "100%", overflowY: "auto", background: "var(--glass-bg)", position: "relative", maxWidth: "100%" }}
+          style={{ flex: 1, height: "100%", overflowY: "auto", overscrollBehavior: "contain", touchAction: "pan-y pinch-zoom", background: "var(--glass-bg)", position: "relative", maxWidth: "100%" }}
           onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
           onTouchEnd={(e) => {
             if (touchStartX.current === null) return;

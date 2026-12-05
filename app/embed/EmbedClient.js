@@ -100,7 +100,10 @@ export default function EmbedClient() {
   if (error) return <div role="alert" style={{ padding: "16px", color: "var(--danger)" }}>{error}</div>;
   if (!ready) return <div style={{ padding: "16px", color: "var(--text-secondary)" }}>Loading mail…</div>;
   return (
-    <div data-embed="1" style={{ height: "100vh", width: "100%", overflow: "hidden" }}>
+    // dvh (not vh) so mobile browser chrome collapsing doesn't strand the
+    // bottom of the app; overscroll containment keeps a swipe at a pane
+    // boundary from chaining into the embedding Console page.
+    <div data-embed="1" style={{ height: "100dvh", width: "100%", overflow: "hidden", overscrollBehavior: "contain" }}>
       <InboxClient />
     </div>
   );

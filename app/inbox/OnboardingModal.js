@@ -97,7 +97,11 @@ export default function OnboardingModal() {
       position: "fixed", inset: 0, zIndex: 'var(--z-modal)',
       background: "var(--glass-bg)", backdropFilter: "blur(6px)",
       display: "flex", alignItems: "center", justifyContent: "center",
-      padding: "24px"
+      padding: "24px",
+      // The dialog is taller than short viewports (and than the embed frame):
+      // the overlay itself must scroll, or touch/wheel users strand on the
+      // cut-off actions with no way to reach them (owner report 2026-12-05).
+      overflowY: "auto", overscrollBehavior: "contain"
     }}>
       <div
         ref={dialogRef}
@@ -112,6 +116,9 @@ export default function OnboardingModal() {
           borderRadius: "var(--radius-2xl)",
           boxShadow: "var(--shadow-lg)",
           maxWidth: "520px", width: "100%",
+          // margin auto centers when space allows and lets the overlay
+          // scroll the dialog into view when it doesn't.
+          margin: "auto",
           padding: "40px",
           display: "flex", flexDirection: "column", gap: "28px"
         }}
