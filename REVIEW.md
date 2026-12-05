@@ -305,6 +305,23 @@ A manual `docker compose up --force-recreate` while a Linear Cloud service deplo
 
 ---
 
+## 4K. Embed "Connect your Gmail" flow (2026-12-05 — code-complete, one owner step pending)
+
+**Measured problem:** the Console embed handshake derived a tenant/user with **zero** linked Google `Account` rows, so the panel showed an empty inbox plus the generic "We couldn't refresh this inbox" banner with no way to connect a mailbox (`getGmailClient` throws "User has no Google account linked"). A standalone Linear Mail sign-in cannot fix it: embed fetches carry `x-lm-embed-session` and `getTenantSession` resolves the embed context first.
+
+**Built (this repo only):**
+- **Empty state (`app/inbox/InboxClient.js`):** `accountsLoaded` is set only by a *successful* `/api/gmail/accounts` fetch. Loaded-and-empty renders a "Connect your Gmail" panel instead of the list; `fetchInbox` stands down in that state, so the misleading refresh banner and its retry loop never fire for it. Failed/absent accounts fetches never show the panel.
+- **Start (`POST /api/embed/connect/start`):** valid embed session only (`source === "embed"` enforced) and non-impersonating (`assertWritableRequest`); mints a kind-tagged HMAC link state (`lm-embed-connect`, ≤10 min, single-use nonce, `lib/embed-token.js`) carrying tenantId/userId/email and returns the Google authorization URL built by `lib/embed-connect.js` — same client env and scopes as the standalone provider (`gmail.modify` baseline; send-as scopes unless `GMAIL_SENDAS_SCOPES=false`), `access_type=offline` + `prompt=consent` so a refresh token is issued.
+- **Callback (`GET /api/embed/connect/callback`):** verifies signature/expiry, consumes the nonce before exchanging the code (googleapis `OAuth2.getToken` + `oauth2.userinfo`), then upserts the `Account` row (`provider_account_id` = Google `sub`) for the derived user via the existing `googleAccountUpdateData` persistence shape. A Gmail already linked to a *different* user is not stolen — the popup shows "This Gmail is connected to another Linear Mail account". Success postMessages the opener `{source:"linear-mail", type:"connected"}` (same-origin) and closes; `EmbedClient` validates origin + opener source and reloads the frame so accounts refetch. Codes/tokens are never logged (fixed error label only).
+- **Popup:** opened synchronously from the button click (blank popup via EmbedClient's `openConnectPopup`, navigated to the Google URL after the start POST); if blocked, the frame itself navigates to the connect URL as fallback.
+
+**Limits / owner step still required:**
+1. **Google Cloud Console:** register `https://mail.linearventures.in/api/embed/connect/callback` as an authorized redirect URI on the existing OAuth web client. Until then Google rejects the connect with `redirect_uri_mismatch`. (Config step for the owner — not done by code.)
+2. Link-state nonces use the in-process Map in `lib/embed-token.js` (same as the handshake): fine for the single-instance pilot, needs a shared store before scaling out.
+3. **Not live-verified end-to-end:** a real Google sign-in requires the owner's Google credentials and was deliberately not attempted. Verified instead by unit/source-pin tests (`tests/embed-connect.test.mjs`, 11 tests) plus local gates measured 2026-12-05: `npm test` **48/48 pass**, `npm run lint` **0 errors / 6 warnings** (unchanged baseline), `NEXTAUTH_URL=https://mail.linearventures.in npx next build` **passes** with `/api/embed/connect/start` + `/api/embed/connect/callback` as dynamic routes.
+
+---
+
 ## 5. Decisions still needed from the owner
 
 1. ~~SMTP provider for third-party aliases~~ **Decided 2026-12-04: Amazon SES (§4J / authoritative plan §6A); §4E/§4F are history.** Remaining: which account+alias pairs move to it, and the execution go in item 6.

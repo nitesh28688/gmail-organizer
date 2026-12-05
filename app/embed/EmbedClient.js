@@ -10,6 +10,14 @@ export default function EmbedClient() {
   const sessionTokenRef = useRef(null);
   const parentOriginRef = useRef(null);
 
+  // Gmail-connect popup opener, handed to InboxClient. Called synchronously
+  // from the connect button's click (before the async start POST) so popup
+  // blockers see a direct user gesture: a blank popup is opened here and
+  // InboxClient navigates it to the Google URL once the link state is minted.
+  // Returns null when the popup was blocked; InboxClient then falls back to
+  // navigating this frame to the connect URL.
+  const openConnectPopup = () => window.open("", "lm-connect-gmail", "popup,width=560,height=640");
+
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -81,7 +89,22 @@ export default function EmbedClient() {
       }
     };
 
+    // Gmail-connect popup completion: the callback page (this origin) posts
+    // { source: "linear-mail", type: "connected" } to its opener — this frame.
+    // Distinct from the parent contract above: the sender origin is SELF, not
+    // an allowlisted Console parent, and event.source must be our own opener
+    // popup. On a valid message, reload the frame: the handshake re-runs and
+    // /api/gmail/accounts now returns the freshly linked Google account.
+    const onConnected = (event) => {
+      if (event.origin !== selfOrigin) return;
+      if (window.opener && event.source !== window.opener) return;
+      const data = event.data || {};
+      if (data.source !== "linear-mail" || data.type !== "connected") return;
+      window.location.reload();
+    };
+
     window.addEventListener("message", onMessage);
+    window.addEventListener("message", onConnected);
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sendHeight) : null;
     ro?.observe(document.documentElement);
 
@@ -92,6 +115,7 @@ export default function EmbedClient() {
 
     return () => {
       window.removeEventListener("message", onMessage);
+      window.removeEventListener("message", onConnected);
       ro?.disconnect();
       window.fetch = originalFetch;
     };
@@ -104,7 +128,7 @@ export default function EmbedClient() {
     // bottom of the app; overscroll containment keeps a swipe at a pane
     // boundary from chaining into the embedding Console page.
     <div data-embed="1" style={{ height: "100dvh", width: "100%", overflow: "hidden", overscrollBehavior: "contain" }}>
-      <InboxClient />
+      <InboxClient openConnectPopup={openConnectPopup} />
     </div>
   );
 }

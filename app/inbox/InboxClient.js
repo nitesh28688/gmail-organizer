@@ -202,7 +202,7 @@ function HtmlMessage({ html, messageId, readable = true, attachments = [] }) {
 
 /* ------------------------------------------------------------------ component */
 
-export default function InboxPage() {
+export default function InboxPage({ openConnectPopup } = {}) {
   const searchParams = useSearchParams();
   const space = searchParams.get("space") || "Inbox";
   const activeAccountId = searchParams.get("account") || "";
@@ -239,6 +239,13 @@ export default function InboxPage() {
   const [apiContacts, setApiContacts] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const accountsRef = useRef([]);
+  // accountsLoaded is set ONLY by a successful /api/gmail/accounts fetch, so
+  // "loaded and empty" (connect panel) stays distinct from "not loaded yet"
+  // and from "fetch failed" (neither may show the connect panel).
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
+  const accountsLoadedRef = useRef(false);
+  const [connectStarting, setConnectStarting] = useState(false);
+  const [connectError, setConnectError] = useState("");
   const [labelColors, setLabelColors] = useState({}); // id -> { name, backgroundColor, textColor }
   const labelsLoadedForRef = useRef(null);
   const spacesRef = useRef([]);
@@ -448,6 +455,17 @@ export default function InboxPage() {
     if (composeOpenRef.current || pendingSendRef.current) return;
     clearRetryTimer();
 
+    // Zero linked Google accounts (accounts fetch already SUCCEEDED with []):
+    // the messages endpoint can only fail here ("User has no Google account
+    // linked"), which would surface the misleading "couldn't refresh" banner
+    // and retry forever. The Connect-your-Gmail panel replaces the list
+    // instead; after connecting, the embed frame reloads with accounts present.
+    if (accountsLoadedRef.current && (accountsRef.current || []).length === 0) {
+      setLoadError(null);
+      setLoading(false);
+      return;
+    }
+
     const isSmtpSent = space === "SMTP Sent";
     const isBasicQuery = !searchQuery && !filterTo && !filterFrom && !filterSubject && !filterAttachment && !filterUnread;
     const cacheKey = `${space}_${activeAccountId}`;
@@ -506,6 +524,10 @@ export default function InboxPage() {
               accountsRef.current = accountData.accounts;
               setAccounts(accountData.accounts);
             }
+            if (Array.isArray(accountData.accounts)) {
+              accountsLoadedRef.current = true;
+              setAccountsLoaded(true);
+            }
           }
         }
         url = `/api/sent?accountId=${encodeURIComponent(sentAccountId)}`;
@@ -530,6 +552,13 @@ export default function InboxPage() {
       retryAttemptRef.current = 0;
       setLoadError(null);
     } catch (e) {
+      // Same zero-accounts case as the guard above (a fetch that raced ahead
+      // of the accounts result): never the generic refresh banner or a retry
+      // loop — there is no mailbox to refresh until one is connected.
+      if (accountsLoadedRef.current && (accountsRef.current || []).length === 0) {
+        setLoadError(null);
+        return;
+      }
       console.error("Failed to load emails:", e?.message || "unknown error");
       // Keep the previous list visible; a banner reports the failure.
       setLoadError({
@@ -546,6 +575,41 @@ export default function InboxPage() {
 
   fetchInboxRef.current = fetchInbox;
   afterMailMutationRef.current = afterMailMutation;
+
+  // "Connect your Gmail" (zero-accounts panel). The popup is opened
+  // SYNCHRONOUSLY first — via EmbedClient's openConnectPopup prop in the
+  // embed, directly here standalone — so it still counts as a click gesture
+  // after the async start POST; the blank popup is then navigated to the
+  // Google URL. A blocked popup (null) falls back to navigating this frame.
+  // On success the callback page postMessages the opener and EmbedClient
+  // reloads the frame, refetching accounts with the new mailbox present.
+  const handleConnectGmail = async () => {
+    if (connectStarting) return;
+    setConnectError("");
+    setConnectStarting(true);
+    let popup = null;
+    try {
+      popup = openConnectPopup ? openConnectPopup() : window.open("", "lm-connect-gmail", "popup,width=560,height=640");
+    } catch {
+      popup = null;
+    }
+    try {
+      const res = await fetch("/api/embed/connect/start", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.url) {
+        throw new Error(typeof data?.error === "string" && data.error ? data.error : "connect start failed");
+      }
+      if (popup && !popup.closed) {
+        popup.location.href = data.url;
+      } else {
+        window.location.href = data.url;
+      }
+    } catch (e) {
+      try { popup?.close(); } catch { /* already gone */ }
+      setConnectError(e?.message && e.message !== "connect start failed" ? e.message : "Couldn't start connecting Gmail. Please try again.");
+      setConnectStarting(false);
+    }
+  };
 
   const fetchMore = async () => {
     if (!nextPageToken || loadingMore || space === "SMTP Sent") return;
@@ -769,6 +833,10 @@ export default function InboxPage() {
         const list = accountsResult.value.accounts;
         accountsRef.current = list;
         setAccounts(list);
+        // Successful fetch — including an empty list. Only now may the
+        // zero-accounts connect panel show (and fetchInbox stand down).
+        accountsLoadedRef.current = true;
+        setAccountsLoaded(true);
         // Register once per account per browser session; doing this for every
         // account on every fetch exhausts Gmail's per-user API quota.
         if (process.env.NEXT_PUBLIC_PUBSUB_ENABLED !== "false" && activeAccountId && activeAccountId !== "unified") {
@@ -1545,6 +1613,11 @@ export default function InboxPage() {
 
   const hasFilters = searchQuery || filterFrom || filterTo || filterSubject || filterUnread || filterAttachment;
 
+  // True only after a successful accounts fetch returned no Google accounts.
+  // Drives the Connect-your-Gmail panel and suppresses the refresh-error
+  // banner, which would otherwise misreport this state as a failed fetch.
+  const noConnectedAccount = accountsLoaded && accounts.length === 0;
+
   /* -------------------------------------------------------------- reading pane */
 
   const activeLabelChips = activeEmail ? labelChipsFor(activeEmail) : [];
@@ -2016,7 +2089,7 @@ export default function InboxPage() {
           </form>
         </div>
 
-        {loadError && (
+        {loadError && !noConnectedAccount && (
           <div role="alert" style={{ margin: "8px 12px 0", padding: "10px 12px", background: loadError.quota ? "var(--warning-soft)" : "var(--danger-soft)", border: "1px solid " + (loadError.quota ? "var(--accent-border)" : "var(--glass-border)"), borderRadius: "var(--radius-md)", display: "flex", alignItems: "center", gap: "10px", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
             {loadError.quota ? <ShieldAlert size={16} /> : <AlertTriangle size={16} />}
             <span style={{ flex: 1 }}>{loadError.message}</span>
@@ -2155,6 +2228,28 @@ export default function InboxPage() {
                 </div>
               </div>
             ))}
+          </div>
+        ) : noConnectedAccount ? (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "48px 24px", color: "var(--text-secondary)", gap: "12px", textAlign: "center" }}>
+            <Mail size={36} style={{ opacity: 0.4 }} />
+            <p style={{ margin: 0, fontWeight: 600, color: "var(--text-primary)", fontSize: "0.95rem" }}>
+              Connect your Gmail
+            </p>
+            <p style={{ margin: 0, fontSize: "0.85rem", maxWidth: "420px" }}>
+              No Google account is connected to this mailbox profile yet. Connect a Gmail account to see its messages here.
+            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleConnectGmail}
+              disabled={connectStarting}
+              style={{ marginTop: "4px" }}
+            >
+              {connectStarting ? "Opening Google…" : "Connect your Gmail"}
+            </button>
+            {connectError && (
+              <p role="alert" style={{ margin: 0, fontSize: "0.82rem", color: "var(--danger)" }}>{connectError}</p>
+            )}
           </div>
         ) : emails.length === 0 && !loadError ? (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "48px 24px", color: "var(--text-secondary)", gap: "12px" }}>
