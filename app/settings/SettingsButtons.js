@@ -126,12 +126,22 @@ const PRESETS = [
 const SMTP_PROVIDERS = [
   { id: "resend", label: "Resend", host: "smtp.resend.com", port: "465", secure: true, note: "Username is literally 'resend'; password is a Resend API key (re_...). Verify your domains in Resend and publish SPF/DKIM before sending." },
   { id: "gmail", label: "Gmail", host: "smtp.gmail.com", port: "465", secure: true, note: "Use an App Password (Google Account → Security → App passwords)." },
+  { id: "outlook-consumer", label: "Outlook.com / Hotmail", host: "smtp-mail.outlook.com", port: "587", secure: false, note: "Use an Outlook app password (Microsoft account → Security → App passwords), STARTTLS on 587." },
   { id: "outlook", label: "Outlook / Microsoft 365", host: "smtp.office365.com", port: "587", secure: false, note: "Use your account password or an app password." },
   { id: "yahoo", label: "Yahoo", host: "smtp.mail.yahoo.com", port: "465", secure: true, note: "Use an App Password." },
   { id: "zoho", label: "Zoho", host: "smtp.zoho.com", port: "465", secure: true, note: "Use an App Password." },
   { id: "oci", label: "OCI Email Delivery (Ashburn)", host: "smtp.us-ashburn-1.oraclecloud.com", port: "587", secure: false, note: "STARTTLS on 587 (leave TLS unchecked). Use the OCI-generated SMTP credential; each From address must be an approved sender in the region." },
   { id: "custom", label: "Custom / other", host: "", port: "465", secure: true, note: "Enter host and port from your provider." },
 ];
+
+// Auto-detected from the alias address: prefill host/port for the simple
+// "connect any free inbox" flow (Gmail / Outlook / Yahoo / Zoho).
+const SMTP_PRESET_BY_DOMAIN = {
+  "gmail.com": "gmail", "googlemail.com": "gmail",
+  "outlook.com": "outlook-consumer", "hotmail.com": "outlook-consumer", "live.com": "outlook-consumer", "msn.com": "outlook-consumer",
+  "yahoo.com": "yahoo", "yahoo.co.uk": "yahoo", "yahoo.ca": "yahoo", "yahoo.com.au": "yahoo", "ymail.com": "yahoo", "rocketmail.com": "yahoo",
+  "zoho.com": "zoho", "zoho.in": "zoho", "zoho.eu": "zoho",
+};
 
 const StatusIcon = ({ status }) => {
   if (typeof status !== "string") return null;
@@ -243,7 +253,9 @@ export default function SettingsButtons() {
   const [aliasStatus, setAliasStatus] = useState("Add Alias");
   const [accounts, setAccounts] = useState([]);
   const [aliasAccountId, setAliasAccountId] = useState("");
-  const [aliasType, setAliasType] = useState("GMAIL_HOSTED");
+  const [aliasType, setAliasType] = useState("AUTO");
+  const [sesDomains, setSesDomains] = useState([]);
+  const [aliasSmtp, setAliasSmtp] = useState({ host: "", port: "465", secure: true, authUser: "", secret: "" });
   const [aliasCredentialId, setAliasCredentialId] = useState("");
   const [credentials, setCredentials] = useState([]);
   const [smtpForm, setSmtpForm] = useState({ label: "", host: "", port: "465", secure: true, authUser: "", secret: "" });
@@ -275,6 +287,7 @@ export default function SettingsButtons() {
       setAliases(data.aliases || []);
       setAliasError(data.importError || "");
       setSesPlatformConfigured(Boolean(data.sesPlatformConfigured));
+      setSesDomains(data.sesDomains || []);
     } catch {
       setAliasError("Could not load aliases");
     }
@@ -306,10 +319,27 @@ export default function SettingsButtons() {
         setAliases(d.aliases || []);
         setAliasError(d.importError || "");
         setSesPlatformConfigured(Boolean(d.sesPlatformConfigured));
+        setSesDomains(d.sesDomains || []);
       })
       .catch(() => { if (live) setAliasError("Could not load aliases"); });
     return () => { live = false; };
   }, [aliasAccountId]);
+
+  // Simple alias flow: as the address is typed, detect its mailbox type
+  // and prefill the SMTP fields for non-SES, non-Gmail domains.
+  const aliasDomain = aliasEmail.split("@").pop().trim().toLowerCase();
+  const isGoogleAliasDomain = aliasDomain === "gmail.com" || aliasDomain === "googlemail.com" || aliasDomain.endsWith(".gmail.com");
+  const isSesAliasDomain = sesDomains.includes(aliasDomain);
+  const needsInlineSmtp = aliasType === "AUTO" && aliasEmail.includes("@") && !isGoogleAliasDomain && !isSesAliasDomain;
+  const aliasPreset = SMTP_PROVIDERS.find(p => p.id === SMTP_PRESET_BY_DOMAIN[aliasDomain]) || null;
+  const handleAliasEmailChange = (value) => {
+    setAliasEmail(value);
+    const domain = value.split("@").pop().trim().toLowerCase();
+    const preset = SMTP_PROVIDERS.find(p => p.id === SMTP_PRESET_BY_DOMAIN[domain]);
+    if (preset) {
+      setAliasSmtp(prev => ({ host: preset.host, port: preset.port, secure: preset.secure, authUser: value, secret: prev.secret }));
+    }
+  };
 
   // GET /api/gmail/labels returns user-created labels only, each with Gmail's
   // own colour. `isCurrent` guards against a slow response from an account the
@@ -552,12 +582,18 @@ export default function SettingsButtons() {
     try {
       const res = await fetch("/api/gmail/alias", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId: aliasAccountId, email: aliasEmail, displayName: aliasName, type: aliasType === "SES" ? "SMTP" : aliasType, smtpCredentialId: aliasType === "SMTP" ? aliasCredentialId : null })
+        body: JSON.stringify({
+          accountId: aliasAccountId, email: aliasEmail, displayName: aliasName,
+          type: aliasType === "SES" ? "SMTP" : aliasType,
+          smtpCredentialId: aliasType === "SMTP" ? aliasCredentialId : null,
+          ...(needsInlineSmtp ? { smtp: { host: aliasSmtp.host, port: Number(aliasSmtp.port), secure: aliasSmtp.secure, authUser: aliasSmtp.authUser || aliasEmail, secret: aliasSmtp.secret } } : {}),
+        })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed");
       setAliasStatus("Saved — select it from the composer's From list");
       setAliasName(""); setAliasEmail("");
+      setAliasSmtp({ host: "", port: "465", secure: true, authUser: "", secret: "" });
       loadAliases(aliasAccountId);
       setTimeout(() => setAliasStatus("Add Alias"), 5000);
     } catch (e) {
@@ -1023,13 +1059,54 @@ export default function SettingsButtons() {
           </div>
           <div>
             <label htmlFor="alias-email" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Email address</label>
-            <input id="alias-email" type="email" value={aliasEmail} onChange={e => setAliasEmail(e.target.value)} required placeholder="e.g. hello@nanoliss.com" style={inputStyle} />
+            <input id="alias-email" type="email" value={aliasEmail} onChange={e => handleAliasEmailChange(e.target.value)} required placeholder="e.g. hello@nanoliss.com, priya@nanoliss.com, you@outlook.com" style={inputStyle} />
+            {aliasEmail.includes("@") && (
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                {isGoogleAliasDomain
+                  ? "Gmail address — sends through Google (Gmail API)."
+                  : isSesAliasDomain
+                    ? `Your domain — sends via Amazon SES${sesPlatformConfigured ? "" : " (not provisioned on the server yet)"}. No setup needed for any address on this domain.`
+                    : aliasPreset
+                      ? `${aliasPreset.label} mailbox — add its app password below to connect it.`
+                      : "Other domain — add its SMTP app password below, or pick a saved credential under “Send through”."}
+              </p>
+            )}
           </div>
+          {needsInlineSmtp && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', border: '1px solid var(--glass-border)', borderRadius: '8px' }}>
+              <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Connect {aliasPreset ? `${aliasPreset.label} mailbox` : "this mailbox"} — app password</div>
+              {aliasPreset?.note && <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: 0 }}>{aliasPreset.note}</p>}
+              <div style={{ display: 'flex', gap: '12px' }}>
+                <div style={{ flex: 2 }}>
+                  <label htmlFor="alias-smtp-host" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>SMTP host</label>
+                  <input id="alias-smtp-host" value={aliasSmtp.host} onChange={e => setAliasSmtp(s => ({ ...s, host: e.target.value }))} required style={inputStyle} placeholder="smtp-mail.outlook.com" />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label htmlFor="alias-smtp-port" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Port</label>
+                  <input id="alias-smtp-port" type="number" value={aliasSmtp.port} onChange={e => setAliasSmtp(s => ({ ...s, port: e.target.value }))} required style={inputStyle} />
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', cursor: 'pointer' }}>
+                <input type="checkbox" checked={aliasSmtp.secure} onChange={e => setAliasSmtp(s => ({ ...s, secure: e.target.checked }))} />
+                Use TLS (secure)
+              </label>
+              <div>
+                <label htmlFor="alias-smtp-user" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Mailbox username (usually the email itself)</label>
+                <input id="alias-smtp-user" value={aliasSmtp.authUser} onChange={e => setAliasSmtp(s => ({ ...s, authUser: e.target.value }))} required style={inputStyle} />
+              </div>
+              <div>
+                <label htmlFor="alias-smtp-secret" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>App password</label>
+                <input id="alias-smtp-secret" type="password" autoComplete="off" value={aliasSmtp.secret} onChange={e => setAliasSmtp(s => ({ ...s, secret: e.target.value }))} required style={inputStyle} />
+                <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>Stored encrypted, never displayed again. A copy of every send is kept and BCC&apos;d to the sending identity.</p>
+              </div>
+            </div>
+          )}
           <div>
             <label htmlFor="alias-type" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Send through</label>
             <select id="alias-type" value={aliasType} onChange={e => setAliasType(e.target.value)} style={inputStyle}>
+              <option value="AUTO">Automatic — recommended</option>
               <option value="GMAIL_HOSTED">Google-hosted Gmail identity</option>
-              <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (SMTP credential)</option>
+              <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (saved SMTP credential)</option>
               <option value="SES">Amazon SES platform (custom domains)</option>
             </select>
             {aliasType === "SES" && (
@@ -1162,7 +1239,7 @@ export default function SettingsButtons() {
                 <li key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '8px 12px', border: '1px solid var(--glass-border)', borderRadius: '8px', fontSize: '0.9rem' }}>
                   <span>{a.displayName ? `${a.displayName} — ` : ''}{a.email}</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{a.type === 'SMTP' ? (a.smtpCredentialId ? 'SMTP' : 'SES') : 'Google'}</span>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}>{a.via === 'SES_PLATFORM' ? 'SES' : a.via === 'SMTP' ? 'SMTP' : 'Google'}</span>
                     <button type="button" onClick={() => {
                       setEditingAliasId(a.id);
                       setRelinkMode(a.type === 'GMAIL_HOSTED' ? 'GMAIL_HOSTED' : a.smtpCredentialId ? 'SMTP' : 'SES');
@@ -1180,8 +1257,9 @@ export default function SettingsButtons() {
                 <div style={{ marginTop: '12px', padding: '12px', border: '1px solid var(--glass-border)', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '480px' }}>
                   <div style={{ fontSize: '0.9rem' }}>Send <strong>{alias.email}</strong> through</div>
                   <select id="relink-mode" value={relinkMode} onChange={e => setRelinkMode(e.target.value)} style={inputStyle} aria-label="Send through">
+                    <option value="AUTO">Automatic — recommended</option>
                     <option value="GMAIL_HOSTED">Google-hosted Gmail identity</option>
-                    <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (SMTP credential)</option>
+                    <option value="SMTP" disabled={credentials.length === 0}>Third-party domain (saved SMTP credential)</option>
                     <option value="SES">Amazon SES platform (custom domains)</option>
                   </select>
                   {relinkMode === "SMTP" && (

@@ -56,17 +56,39 @@ SES Tenants) the default outbound relay for Linear Mail and Linear Console,
 superseding the 2026-12-01 Resend-first / OCI-fallback decision as the default.
 Authority: `GMAIL-SEND-AS-2027-MIGRATION-PLAN.md` §6A; decision record
 `REVIEW.md` §4J (§4E/§4F remain the history; §4F covers the separate Console
-exposure). No signup, DNS/CNAME or send is authorised by this note.
+exposure). Provisioned + flipped 2026-12-06 — see the SES platform path below.
 
-**SES platform path (code-complete, flag off — 2026-12-05):** an `SMTP` alias with
-**no credential of its own** sends via the platform Amazon SES credential from server
-env (`SES_SMTP_HOST`, `SES_SMTP_PORT`, `SES_SMTP_SECURE`, `SES_SMTP_USER`,
-`SES_SMTP_PASS` — names only, values live in the box `.env`). `sendViaSmtp()` injects
-`X-SES-TENANT` + `X-SES-CONFIGURATION-SET` per tenant into the raw MIME. Aliases with
-their own encrypted credential are unchanged, and Google-hosted `@gmail.com`
-identities stay on the Gmail API path (SES can never send as gmail.com). The path is
-OFF until the env vars are provisioned; existing aliases can be re-linked without
-delete/re-add via `PATCH /api/gmail/alias` + Settings → Identities & SMTP.
+**SES platform path (PROVISIONED eu-north-1, production granted — flipped 2026-12-06):**
+manual replies and composed mail from any alias on a verified storefront domain now
+send via the platform Amazon SES credential (server env `SES_SMTP_HOST/PORT/SECURE/
+USER/PASS`, values in the box `.env` + the owner's secrets reference — never in-repo).
+Routing is **by From domain** (`SES_SMTP_DOMAIN_TENANTS`, e.g.
+`nanoliss.com=nanoliss,theclosetstory.com=the-closet-story,linearventures.in=
+linear-console-platform`): `sendEmail()` routes any credential-less identity on a
+mapped domain through SES — including rows still typed `GMAIL_HOSTED`, no data
+migration — injecting `X-SES-TENANT` + `X-SES-CONFIGURATION-SET`
+(`linear-console-<tenant>`, Console-aligned naming) into the raw MIME. An SES domain
+identity covers **every** address on the domain, so staff aliases (hello@, orders@,
+a person's name) need zero per-alias setup. Aliases with their own encrypted
+credential are unchanged, and Google-hosted `@gmail.com` identities stay on the
+Gmail API path (SES can never send as gmail.com). Header-verified live 2026-12-06:
+`dkim=pass` + `dmarc=pass` for both `@nanoliss.com` and `@theclosetstory.com` manual
+sends.
+
+**Creating an alias is address + display name (owner decision 2026-12-06 —
+Settings → Identities & SMTP, "Automatic" routing):** `@gmail.com` → Google-hosted;
+a verified storefront domain → SES (no credential asked); any other free mailbox
+(Outlook.com/Hotmail → `smtp-mail.outlook.com:587`, Yahoo → `smtp.mail.yahoo.com:465`,
+Zoho, custom) → inline app-password fields with host/port prefilled, saved encrypted
+and linked in the same call (`POST /api/gmail/alias` with `type:"AUTO"` + optional
+`smtp:{host,port,secure,authUser,secret}`). Receiving for domain aliases needs no
+per-alias work where the domain has a Cloudflare Email Routing **catch-all** to the
+connected Gmail (enabled 2026-12-06 on `nanoliss.com` + `linearventures.in`; the
+`theclosetstory.com` zone token lacks Email Routing permission, so its catch-all is
+a one-time dashboard step). Other-domain mailboxes receive at the mailbox itself —
+Linear Mail sends as them but does not read those inboxes (Gmail accounts only).
+Re-link any existing alias without delete/re-add via `PATCH /api/gmail/alias`
+(`type:"AUTO"` resolves from the address) + Settings → Identities & SMTP.
 
 ## Dev
 
