@@ -83,9 +83,9 @@ Zoho, custom) → inline app-password fields with host/port prefilled, saved enc
 and linked in the same call (`POST /api/gmail/alias` with `type:"AUTO"` + optional
 `smtp:{host,port,secure,authUser,secret}`). Receiving for domain aliases needs no
 per-alias work where the domain has a Cloudflare Email Routing **catch-all** to the
-connected Gmail (enabled 2026-12-06 on `nanoliss.com` + `linearventures.in`; the
-`theclosetstory.com` zone token lacks Email Routing permission, so its catch-all is
-a one-time dashboard step). Other-domain mailboxes receive at the mailbox itself —
+connected Gmail (enabled 2026-12-06 on `nanoliss.com`, `linearventures.in` and
+`theclosetstory.com` — TCS via dashboard since its email token lacks routing-rules
+permission; delivery-proven to fresh addresses on all three). Other-domain mailboxes receive at the mailbox itself —
 Linear Mail sends as them but does not read those inboxes (Gmail accounts only).
 Re-link any existing alias without delete/re-add via `PATCH /api/gmail/alias`
 (`type:"AUTO"` resolves from the address) + Settings → Identities & SMTP.
