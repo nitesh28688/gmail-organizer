@@ -89,6 +89,12 @@ permission; delivery-proven to fresh addresses on all three). Other-domain mailb
 Linear Mail sends as them but does not read those inboxes (Gmail accounts only).
 Re-link any existing alias without delete/re-add via `PATCH /api/gmail/alias`
 (`type:"AUTO"` resolves from the address) + Settings → Identities & SMTP.
+*Staff example:* a team member with his own non-Gmail mailbox (e.g.
+`dmvi47@mail.instinct.com`) gets `dmvi47@<tenant-domain>` created here in
+seconds — he sends as it via SES from the Console mail embed (no Gmail
+needed). Inbound defaults to the tenant Gmail via the domain catch-all;
+one literal Cloudflare routing rule delivers straight to his own mailbox
+instead (specific rule beats catch-all; one verification click).
 
 ## Dev
 
