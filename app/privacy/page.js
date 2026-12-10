@@ -60,7 +60,7 @@ export default function PrivacyPage() {
 
       <section style={{ marginBottom: '32px' }}>
         <h2 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '12px' }}>Contact</h2>
-        <p>Questions about this policy? Email <a href="mailto:shool007@gmail.com" style={{ color: 'var(--accent)' }}>shool007@gmail.com</a>.</p>
+        <p>Questions about this policy? Email <a href="mailto:support@linearventures.in" style={{ color: 'var(--accent)' }}>support@linearventures.in</a>.</p>
       </section>
 
       <p style={{ marginTop: '48px', fontSize: '0.85rem', color: 'var(--text-muted)' }}>Linear Mail is operated by Linear Ventures, India.</p>
