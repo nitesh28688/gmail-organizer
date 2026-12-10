@@ -2,6 +2,8 @@
 
 Copy this whole file as the first message of the new Linear Mail session. It is self-contained: it states what already exists, what to build, the owner gates, and how to prove it. It assumes no memory of earlier sessions.
 
+> **Snapshot notice (2026-12-10):** the "verified current state" below was measured on 2026-12-01 and is kept as the design record for the Console embed. For current operational state use `README.md` (Deployment) and `REVIEW.md` §4G/§4I. Do not read the snapshot numbers as today's.
+
 ---
 
 ## ✅ VERIFIED CURRENT STATE — measured on the box 2026-12-01 (read-only; nothing assumed)
